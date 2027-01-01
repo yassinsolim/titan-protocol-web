@@ -1,9 +1,9 @@
 {
   "name": "titan-protocol-web",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Third-person mech combat in the browser: modular garage, quick-boost movement, stagger breaks, three rivals, a boss and an endless gauntlet.",
+  "description": "Third-person mech combat in the browser: modular garage, quick-boost movement, stagger breaks, three rivals, two bosses and an endless gauntlet.",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
