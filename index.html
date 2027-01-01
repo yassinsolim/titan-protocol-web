@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Titan Protocol: mech arena and boss raid</title>
+  <meta name="description" content="Build a mech, break your rival's stance and take down GOLIATH-09. A fast 3D mech combat game that runs in the browser.">
+  <meta name="theme-color" content="#16191b">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+</head>
+<body>
+  <canvas id="view" aria-label="Game view"></canvas>
+
+  <div id="hud" hidden>
+    <canvas id="reticle"></canvas>
+    <div id="damage"></div>
+    <div class="target" id="target">
+      <div class="row"><strong id="target-name"></strong><span id="target-ap"></span></div>
+      <div class="bar ap" id="target-ap-bar"></div>
+      <div class="bar stagger" id="target-stagger-bar"></div>
+      <div class="row small"><span>Stagger</span><span id="target-stagger"></span></div>
+    </div>
+    <div class="corner">
+      <div id="score-block" hidden><span>Wave <b id="wave"></b></span><span><b id="score"></b> points</span></div>
+      <span><b id="fps"></b> FPS</span>
+    </div>
+    <div id="banner" role="status"></div>
+    <div id="warning"></div>
+    <div class="self">
+      <div class="row"><span class="ap-count"><b id="ap"></b> AP</span><span><b id="kits"></b> repair kits</span></div>
+      <div class="bar ap big" id="ap-bar"></div>
+      <div class="row small"><span>Energy</span><span id="en"></span></div>
+      <div class="bar en" id="en-bar"></div>
+      <div class="row small"><span>Stagger</span><span id="stagger"></span></div>
+      <div class="bar stagger" id="stagger-bar"></div>
+      <div class="row small"><span>Speed</span><span><span id="speed"></span> km/h</span></div>
+    </div>
+    <div class="slots">
+      <div class="slot" id="slot-left"><kbd>LMB</kbd><span id="slot-left-name"></span><b id="slot-left-count"></b></div>
+      <div class="slot" id="slot-right"><kbd>RMB</kbd><span id="slot-right-name"></span><b id="slot-right-count"></b></div>
+      <div class="slot" id="slot-pod-left"><kbd>Q</kbd><span id="slot-pod-left-name"></span><b id="slot-pod-left-count"></b></div>
+      <div class="slot" id="slot-pod-right"><kbd>E</kbd><span id="slot-pod-right-name"></span><b id="slot-pod-right-count"></b></div>
+    </div>
+  </div>
+
+  <div id="touch" hidden>
+    <div class="stick"><i></i></div>
+    <button data-action="pause" class="t-pause">Pause</button>
+    <button data-action="target" class="t-target">Target</button>
+    <button data-action="repair" class="t-repair">Repair</button>
+    <button data-action="podLeft" class="t-q">Pod L</button>
+    <button data-action="podRight" class="t-e">Pod R</button>
+    <button data-action="jump" class="t-jump">Jump</button>
+    <button data-action="dash" class="t-dash">Boost</button>
+    <button data-action="left" class="t-left">Arm L</button>
+    <button data-action="right" class="t-right">Arm R</button>
+  </div>
+
+  <main id="hangar" hidden>
+    <section class="sorties">
+      <h1>Titan <br>Protocol</h1>
+      <div id="sorties"></div>
+      <div class="tools">
+        <button id="open-controls">Controls</button>
+        <button id="sound"></button>
+      </div>
+    </section>
+    <section class="garage" aria-label="Garage">
+      <div id="parts"></div>
+      <dl id="stats"></dl>
+    </section>
+  </main>
+
+  <dialog id="controls">
+    <h2>Controls</h2>
+    <table>
+      <thead><tr><th></th><th>Keyboard and mouse</th><th>Gamepad</th></tr></thead>
+      <tbody>
+        <tr><th>Move, aim</th><td>WASD, mouse</td><td>Left stick, right stick</td></tr>
+        <tr><th>Left arm, right arm</th><td>Left click, right click</td><td>LT, RT</td></tr>
+        <tr><th>Left pod, right pod</th><td>Q, E</td><td>LB, RB</td></tr>
+        <tr><th>Quick boost</th><td>Shift</td><td>B</td></tr>
+        <tr><th>Jump-jets</th><td>Space, hold to climb</td><td>A</td></tr>
+        <tr><th>Repair kit</th><td>R</td><td>X</td></tr>
+        <tr><th>Next target</th><td>Tab</td><td>Y</td></tr>
+        <tr><th>Photo mode</th><td>P, then F to save</td><td>Back</td></tr>
+        <tr><th>Pause</th><td>Esc</td><td>Start</td></tr>
+        <tr><th>Sound</th><td>M</td><td></td></tr>
+      </tbody>
+    </table>
+    <p>Every hit fills the orange stagger bar. When it is full the target is stunned and takes double damage, so save the railgun, blade or bazooka for that moment. A quick boost lets shots pass through you for a quarter of a second.</p>
+    <form method="dialog"><button autofocus>Close</button></form>
+  </dialog>
+
+  <div id="pause" class="overlay" hidden>
+    <h2>Paused</h2>
+    <div class="actions">
+      <button id="resume" class="main">Resume</button>
+      <button id="pause-controls">Controls</button>
+      <button id="restart">Restart</button>
+      <button id="leave">Back to hangar</button>
+    </div>
+  </div>
+
+  <div id="results" class="overlay" hidden>
+    <h2 id="result-title"></h2>
+    <p id="result-note"></p>
+    <dl id="result-stats"></dl>
+    <div class="actions">
+      <button id="again" class="main">Fight again</button>
+      <button id="to-hangar">Back to hangar</button>
+    </div>
+  </div>
+
+  <div id="photo" hidden>
+    <span>Mouse to look, WASD to fly, wheel to zoom</span>
+    <button id="photo-save">Save picture (F)</button>
+    <button id="photo-close">Close (P)</button>
+  </div>
+
+  <div id="failure" class="overlay" hidden>
+    <h2>This game needs WebGL 2</h2>
+    <p>Your browser could not start it. Turn on hardware acceleration, or try a current version of Chrome, Edge, Firefox or Safari.</p>
+  </div>
+  <noscript>Titan Protocol needs JavaScript.</noscript>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
