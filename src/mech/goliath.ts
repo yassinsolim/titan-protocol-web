@@ -1,6 +1,7 @@
 import { Color, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, type Object3D } from 'three';
 import type { Unit } from '../combat/unit.ts';
-import { EYE_HEIGHT, type BossBrain } from '../modes/boss.ts';
+import type { BossBrain } from '../modes/boss.ts';
+import { EYE_HEIGHT } from '../modes/goliath.ts';
 import type { Surface } from '../render/textures.ts';
 import { Assembly, axle, loft, plate, solveLeg, tube } from './shape.ts';
 

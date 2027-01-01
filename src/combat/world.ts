@@ -11,7 +11,6 @@ export const ARENA_RADIUS = 125;
 const CEILING = 62;
 const GRAVITY = 46;
 const DASH_WAIT = 0.5;
-const DASH_EVADE = 0.24;
 const JET_SPEED = 27;
 /** Share of the energy capacity the jump-jets burn per second. */
 const JET_COST = 0.3;
@@ -93,11 +92,12 @@ export class World {
     return this.units.filter((u) => u.alive && u.team !== unit.team);
   }
 
+  /** Nearest mech or boss; funnels are only aimed at on purpose. */
   nearestEnemy(unit: Unit): Unit | null {
     let best: Unit | null = null;
     let least = Infinity;
     for (const u of this.units) {
-      if (!u.alive || u.team === unit.team) continue;
+      if (!u.alive || u.team === unit.team || u.kind === 'drone') continue;
       const d = u.pos.distanceToSquared(unit.pos);
       if (d < least) {
         least = d;
@@ -263,7 +263,7 @@ export class World {
         else dir.set(Math.sin(u.yaw), 0, Math.cos(u.yaw));
         u.burst.copy(dir).multiplyScalar(u.body.dashSpeed);
         u.sinceDash = 0;
-        u.evading = DASH_EVADE;
+        u.evading = u.body.evade;
         this.spend(u, u.body.dashCost, 0.45);
         this.events.push({ type: 'dash', unit: u, dir: dir.clone() });
       }
@@ -347,9 +347,11 @@ export class World {
 
   private separate(): void {
     for (const a of this.units) {
-      if (!a.alive || a.kind === 'boss') continue;
+      if (!a.alive || a.kind !== 'mech') continue;
       for (const b of this.units) {
-        if (a === b || !b.alive) continue;
+        if (a === b || !b.alive || b.kind === 'drone') continue;
+        // A diving boss cuts through instead of pushing mechs along.
+        if (b.kind === 'boss' && b.lunge > 0) continue;
         if (a.pos.y > b.pos.y + b.body.height || b.pos.y > a.pos.y + a.body.height) continue;
         const dx = a.pos.x - b.pos.x;
         const dz = a.pos.z - b.pos.z;
@@ -623,7 +625,7 @@ export class World {
   private fall(u: Unit, dt: number): void {
     const before = u.wreck;
     u.wreck += dt;
-    const end = u.kind === 'boss' ? 3.4 : 0.9;
+    const end = u.kind === 'boss' ? 3.4 : u.kind === 'drone' ? 0.25 : 0.9;
     if (before < end && u.wreck >= end) this.events.push({ type: 'collapse', unit: u });
     const pop = u.kind === 'boss' ? 0.28 : 0.3;
     if (u.wreck < end && Math.floor(before / pop) !== Math.floor(u.wreck / pop)) {
@@ -635,13 +637,20 @@ export class World {
       );
       this.events.push({ type: 'blast', at: point.clone(), radius: u.body.radius * 0.9 });
     }
-    if (u.kind === 'mech' && u.pos.y > 0) {
-      u.vel.y -= GRAVITY * dt;
+    if (u.kind !== 'drone' && u.pos.y > 0) {
+      // A flying boss goes down slowly, so that its end can be watched.
+      u.vel.y -= (u.kind === 'boss' ? 12 : GRAVITY) * dt;
       u.pos.y = Math.max(0, u.pos.y + u.vel.y * dt);
     }
     u.vel.x *= Math.exp(-3 * dt);
     u.vel.z *= Math.exp(-3 * dt);
     u.pos.x += u.vel.x * dt;
     u.pos.z += u.vel.z * dt;
+    const out = Math.hypot(u.pos.x, u.pos.z);
+    const limit = ARENA_RADIUS - u.body.radius;
+    if (out > limit) {
+      u.pos.x *= limit / out;
+      u.pos.z *= limit / out;
+    }
   }
 }

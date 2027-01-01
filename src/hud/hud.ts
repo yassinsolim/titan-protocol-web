@@ -12,6 +12,7 @@ const DIM = 'rgba(236,230,214,0.24)';
 
 const WARNINGS: Record<string, string> = {
   sweep: 'Laser sweep: jump', stomp: 'Shockwave: jump', salvo: 'Missiles: dash', cannon: 'Cannons: keep moving',
+  wings: 'Wing-blades: boost', volley: 'Funnels: boost or shoot them', barrage: 'Cannons: keep moving',
 };
 
 const at = new Vector3();
@@ -333,7 +334,7 @@ export class Hud {
       const k = d > r - 5 ? (r - 5) / d : 1;
       c.fillStyle = u === player.target ? ORANGE : BONE;
       c.beginPath();
-      c.arc(x + (px - x) * k, y + (py - y) * k, u.kind === 'boss' ? 7 : 4, 0, Math.PI * 2);
+      c.arc(x + (px - x) * k, y + (py - y) * k, u.kind === 'boss' ? 7 : u.kind === 'drone' ? 2.5 : 4, 0, Math.PI * 2);
       c.fill();
     }
     c.fillStyle = CYAN;

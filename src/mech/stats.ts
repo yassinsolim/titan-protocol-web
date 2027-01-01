@@ -15,7 +15,6 @@ export interface MechStats {
   load: number;
 }
 
-const REGEN_PER_CAPACITY = 0.42;
 const STABILITY_PER_TONNE = 6;
 
 export function mechStats(loadout: Loadout): MechStats {
@@ -34,7 +33,7 @@ export function mechStats(loadout: Loadout): MechStats {
   return {
     armor,
     energy,
-    regen: energy * REGEN_PER_CAPACITY,
+    regen: energy * frame.recharge,
     speed: frame.boost * Math.sqrt((frame.weight + REFERENCE_LOAD) / weight),
     weight,
     stability: frame.stability + carried * STABILITY_PER_TONNE,

@@ -37,12 +37,17 @@ export interface Salvo {
   side: 1 | -1;
 }
 
+/** Mechs fly by intent; a brain moves bosses and their drones. */
+export type UnitKind = 'mech' | 'boss' | 'drone';
+
 interface Body {
   radius: number;
   height: number;
   muzzle: { x: number; y: number; z: number };
   dashSpeed: number;
   dashCost: number;
+  /** Seconds after a quick boost in which shots pass through. */
+  evade: number;
 }
 
 export const MAX_KITS = 3;
@@ -51,7 +56,7 @@ export const KIT_REPAIR = 0.4;
 export class Unit {
   readonly name: string;
   readonly team: number;
-  readonly kind: 'mech' | 'boss';
+  readonly kind: UnitKind;
   readonly loadout: Loadout | null;
   readonly stats: MechStats;
   readonly body: Body;
@@ -96,12 +101,14 @@ export class Unit {
   shield = 0;
   shieldTime = 0;
   invulnerable = false;
+  /** How bright the lens of a drone is, 0 to 1: it is about to fire. */
+  glare = 0;
   alive = true;
   /** Seconds since it was destroyed. */
   wreck = 0;
 
   private constructor(o: {
-    name: string; team: number; kind: 'mech' | 'boss'; loadout: Loadout | null; stats: MechStats; body: Body;
+    name: string; team: number; kind: UnitKind; loadout: Loadout | null; stats: MechStats; body: Body;
     armorScale: number; power: number;
   }) {
     this.name = o.name;
@@ -128,6 +135,15 @@ export class Unit {
 
   static boss(name: string, team: number, stats: MechStats, body: Body, armorScale = 1): Unit {
     return new Unit({ name, team, kind: 'boss', loadout: null, stats, body, armorScale, power: 1 });
+  }
+
+  /** A small flying gun. It belongs to a boss, which steers it. */
+  static drone(name: string, team: number, armor: number): Unit {
+    return new Unit({
+      name, team, kind: 'drone', loadout: null, armorScale: 1, power: 1,
+      stats: { armor, energy: 1, regen: 0, speed: 0, weight: 2, stability: Infinity, load: 0 },
+      body: { radius: 1.5, height: 2.4, muzzle: { x: 0, y: 1.2, z: 1.5 }, dashSpeed: 0, dashCost: 0, evade: 0 },
+    });
   }
 
   get stunned(): boolean {
@@ -194,7 +210,7 @@ export interface Ring {
   hit: Set<Unit>;
 }
 
-export type Shot = WeaponSpec['id'] | 'cannon';
+export type Shot = WeaponSpec['id'] | 'cannon' | 'funnel';
 
 /** Things that happened in a step, for the effects, the sound and the score. */
 export type WorldEvent =

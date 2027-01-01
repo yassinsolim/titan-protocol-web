@@ -41,7 +41,7 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail === '' ? '' : `  (${detail})`}`);
 };
 
-async function open(options) {
+async function open(options, hash = '') {
   const context = await browser.newContext(options);
   const page = await context.newPage();
   page.setDefaultTimeout(smoke ? 120_000 : 30_000);
@@ -53,7 +53,7 @@ async function open(options) {
   });
   page.on('response', (r) => r.status() >= 400 && errors.push(`http ${r.status()}: ${r.url()}`));
   page.on('requestfailed', (r) => errors.push(`failed: ${r.url()}`));
-  await page.goto(url);
+  await page.goto(url + hash);
   await page.locator('#hangar').waitFor({ state: 'visible' });
   return page;
 }
@@ -158,7 +158,27 @@ await shot(garage, '03-colossus');
 await garage.reload();
 await garage.locator('#hangar').waitFor({ state: 'visible' });
 check('loadout survives a reload', await garage.locator('[data-part="colossus"]').getAttribute('aria-pressed') === 'true');
+
+// Accent livery and a shared link, opened by someone without a save
+const pressed = (p) => p.evaluate(() => [...document.querySelectorAll('#parts [aria-pressed="true"]')].map((b) => b.dataset.part).join('.'));
+const plain = await mechPicture(garage);
+await part('accent', 'amber');
+await garage.waitForTimeout(settle + 900);
+const livery = await difference(garage, plain, await mechPicture(garage));
+check('accent changes the livery', livery > 0.25, `picture ${livery.toFixed(2)}`);
+await shot(garage, '20-accent');
+await garage.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+await garage.locator('#share').click();
+await garage.waitForFunction(() => document.getElementById('share').textContent !== 'Share this mech');
+const link = await garage.evaluate(() => navigator.clipboard.readText());
+const shared = new URL(link).hash;
+check('share copies a link with the mech', link === garage.url() && shared === `#m=${await pressed(garage)}`, shared);
 await garage.close();
+const friend = await open({ viewport: size, reducedMotion: 'reduce' }, shared);
+check('shared link opens the same mech', `#m=${await pressed(friend)}` === shared, await pressed(friend));
+await friend.waitForTimeout(settle + 900);
+await shot(friend, '21-shared-link');
+await friend.close();
 
 const page = await open({ viewport: size });
 await page.waitForTimeout(1500);
@@ -261,7 +281,12 @@ async function fight(page, ms, watch) {
       await page.keyboard.press('ShiftLeft', { delay: 40 });
       turn = Date.now() + 1700;
     }
-    if (/sweep|laser|shock|stomp/i.test(v.warning)) {
+    if (/blade/i.test(v.warning)) {
+      // The boost has to come when the dive is nearly there.
+      await page.waitForTimeout(1050);
+      await page.keyboard.press('ShiftLeft', { delay: 40 });
+    }
+    if (/sweep|shock/i.test(v.warning)) {
       await page.waitForTimeout(450);
       await page.keyboard.press('Space', { delay: 750 });
     }
@@ -304,23 +329,36 @@ if (smoke) {
   await leave();
 }
 
-// Boss raid
-await page.locator('[data-mode="raid"]').click();
-s = await until(page, (v) => v.fighting && v.enemy === 'GOLIATH-09');
-check('raid starts', s?.enemy === 'GOLIATH-09', s?.enemy);
-await page.waitForTimeout(600);
-check('raid draws', (await shot(page, '11-goliath')) > 60);
-if (smoke) {
-  check('boss announces an attack', await until(page, (v) => v.warning, 20_000));
-  await leave();
-} else {
+// Boss raids
+const RAIDS = [
+  { boss: 'goliath', name: 'GOLIATH-09', first: 11 },
+  { boss: 'seraph', name: 'SERAPH-X', first: 22 },
+];
+for (const { boss, name, first: number } of RAIDS) {
+  const file = (i, what) => `${number + i}-${what}`;
+  await page.locator(`[data-boss="${boss}"]`).click();
+  s = await until(page, (v) => v.fighting && v.enemy === name);
+  check(`${name}: raid starts`, s?.enemy === name, s?.enemy);
+  await page.waitForTimeout(600);
+  check(`${name}: raid draws`, (await shot(page, file(0, boss))) > 60);
+  if (smoke) {
+    check(`${name}: announces an attack`, await until(page, (v) => v.warning, 20_000));
+    await shot(page, file(1, `${boss}-attack`));
+    await leave();
+    continue;
+  }
   let won = false;
   let overdrive = false;
   let downSince = 0;
   let staleWarning = false;
   const raids = [];
-  const pictures = [once('12-boss-attack', (v) => v.warning), once('13-overdrive', (v) => /overdrive/i.test(v.banner)), once('14-takedown', (v) => v.ap > 0 && v.enemyAp === 0 && Date.now() - (downSince ||= Date.now()) > 3500)];
-  for (let attempt = 0; attempt < 4 && !won; attempt++) {
+  const pictures = [
+    once(file(1, `${boss}-attack`), (v) => (boss === 'seraph' ? /blade/i.test(v.warning) : v.warning)),
+    once(file(2, `${boss}-overdrive`), (v) => /overdrive/i.test(v.banner)),
+    once(file(3, `${boss}-takedown`), (v) => v.ap > 0 && v.enemyAp === 0 && Date.now() - (downSince ||= Date.now()) > 3500),
+  ];
+  if (boss === 'seraph') pictures.push(once('27-seraph-funnels', (v) => /funnel/i.test(v.warning)));
+  for (let attempt = 0; attempt < 5 && !won; attempt++) {
     if (attempt > 0) await page.locator('#again').click();
     const raid = await fight(page, 240_000, async (v) => {
       if (v.enemyAp > 0) downSince = 0;
@@ -331,15 +369,27 @@ if (smoke) {
     raids.push(raid);
     won = (await page.locator('#result-title').textContent()) === 'Victory';
   }
-  check('boss announces its attacks', raids[0].warnings.size >= 2, [...raids[0].warnings].join(', '));
-  check('boss goes into overdrive', overdrive);
-  check('no warning once the boss is down', !staleWarning);
-  check('raid can be won', won, `attempt ${raids.length}`);
+  const warnings = new Set(raids.flatMap((r) => [...r.warnings]));
+  check(`${name}: announces its attacks`, warnings.size >= 2, [...warnings].join(', '));
+  check(`${name}: goes into overdrive`, overdrive);
+  check(`${name}: no warning once it is down`, !staleWarning);
+  check(`${name}: can be won`, won, `attempt ${raids.length}`);
   const fps = raids.flatMap((r) => r.fps);
-  check('raid runs at 60 FPS', median(fps) >= 58, `median ${median(fps)}, lowest ${Math.min(...fps)}`);
-  await shot(page, '15-raid-results');
+  check(`${name}: runs at 60 FPS`, median(fps) >= 58, `median ${median(fps)}, lowest ${Math.min(...fps)}`);
+  await shot(page, file(4, `${boss}-results`));
   await leave();
 }
+
+// Backed against the arena wall
+await page.locator('[data-rival="spectre"]').click();
+await until(page, (v) => v.fighting && v.enemyAp > 0);
+await page.keyboard.down('KeyS');
+s = await until(page, (v) => v.speed > 60);
+check('S backs away', s, `${s?.speed} km/h`);
+await page.waitForTimeout(smoke ? 12_000 : 2600);
+await shot(page, '28-wall-camera');
+await page.keyboard.up('KeyS');
+await leave();
 
 // Gauntlet
 await page.locator('[data-mode="gauntlet"]').click();

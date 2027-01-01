@@ -7,7 +7,6 @@ import type { Projectile, Unit, WorldEvent } from '../combat/unit.ts';
 import { ION, type World } from '../combat/world.ts';
 import { PAINTS } from '../mech/parts.ts';
 import type { BossBrain } from '../modes/boss.ts';
-import { EYE_HEIGHT } from '../modes/boss.ts';
 import { Particles, type Puff } from './particles.ts';
 
 type Rgb = readonly [number, number, number];
@@ -315,7 +314,7 @@ export class Effects {
         break;
       case 'collapse':
         e.unit.centre(point);
-        this.explode(point, e.unit.kind === 'boss' ? 38 : 13);
+        this.explode(point, e.unit.kind === 'boss' ? 38 : e.unit.kind === 'drone' ? 6 : 13);
         if (e.unit.kind === 'boss') {
           particles.burst(point, 90, 80, { ...FIRE, from: 3, to: 9, life: 0.9 });
           particles.burst(point, 130, 130, { ...SPARK, life: 1.6, from: 0.25, to: 0.05 }, 30);
@@ -375,6 +374,13 @@ export class Effects {
         if (Math.random() < 0.3) this.flash(to, [7, 1.5, 0.5], 160, 12);
         break;
       }
+      case 'funnel':
+        this.beam(from, to, CRIMSON, 1.1, 0.22);
+        this.beam(from, to, [10, 6, 5], 0.4, 0.16);
+        puff(CRIMSON, 1.8, 0.12);
+        particles.burst(to, 8, 22, { ...SPARK, color: CRIMSON, from: 0.12 }, 6);
+        this.flash(to, CRIMSON, 420, 10);
+        break;
       case 'railgun': {
         this.beam(from, to, CYAN, 1.5, 0.45);
         this.beam(from, to, [6, 9, 10], 0.5, 0.25);
@@ -399,7 +405,10 @@ export class Effects {
     if (trail) this.trailTime = 0;
     this.drawRounds(world, trail);
     if (trail) for (const u of world.units) this.exhaust(u);
-    if (boss) this.drawSweep(boss);
+    if (boss) {
+      this.drawSweep(boss);
+      this.guide(boss);
+    }
     this.drawBeams(dt);
     this.moveRubble(dt);
     for (const l of this.lights) l.light.intensity *= Math.exp(-l.fade * dt);
@@ -492,10 +501,11 @@ export class Effects {
       return;
     }
     if (!u.alive) {
+      if (u.kind === 'drone') return;
       if (u.wreck < 9 && Math.random() < 0.5) this.particles.burst(point, 1, 3, { ...SMOKE, life: 2.4, to: u.body.radius * 2 }, 7);
       return;
     }
-    if (u.kind !== 'mech') return;
+    if (u.kind === 'drone' || (u.kind === 'boss' && u.grounded)) return;
     const fx = Math.sin(u.yaw);
     const fz = Math.cos(u.yaw);
     const c = this.glowOf(u);
@@ -523,14 +533,9 @@ export class Effects {
     if (boss.beams[0]) this.flash(boss.beams[0].to, CRIMSON, 900, 14);
   }
 
-  /** Thin guide line before a sweep, so it can be read and jumped. */
-  guide(boss: BossBrain, origin: Unit): void {
-    if (boss.action !== 'sweep' || !boss.warning) return;
-    for (const heading of boss.sweepHeadings(0)) {
-      point.set(origin.pos.x + Math.sin(heading) * 9, EYE_HEIGHT, origin.pos.z + Math.cos(heading) * 9);
-      ahead.set(origin.pos.x + Math.sin(heading) * 130, 2, origin.pos.z + Math.cos(heading) * 130);
-      this.beam(point, ahead, CRIMSON, 0.12 + 0.22 * (boss.clock / boss.timing.windup), 0);
-    }
+  /** Thin lines that show where an announced attack will pass. */
+  private guide(boss: BossBrain): void {
+    for (const line of boss.guides()) this.beam(line.from, line.to, CRIMSON, line.width, 0);
   }
 
   private drawBeams(dt: number): void {

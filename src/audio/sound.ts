@@ -199,7 +199,7 @@ export class Sound {
         if (this.allow('blast', 0.045)) this.boom(this.place(e.at), Math.min(1, e.radius / 14));
         break;
       case 'collapse':
-        if (this.allow('collapse', 0.1)) this.boom(this.place(e.unit.pos), e.unit.kind === 'boss' ? 3.2 : 1.4);
+        if (this.allow('collapse', 0.1)) this.boom(this.place(e.unit.pos), e.unit.kind === 'boss' ? 3.2 : e.unit.kind === 'drone' ? 0.6 : 1.4);
         break;
       case 'break': {
         if (!this.allow('break', 0.1)) break;
@@ -302,6 +302,10 @@ export class Sound {
       case 'laser':
         this.tone(out, { type: 'sawtooth', from: 640 + Math.random() * 30, to: 590, time: 0.12, gain: 0.07 });
         this.hiss(out, { filter: 'bandpass', from: 3600, time: 0.12, gain: 0.1, q: 3 });
+        break;
+      case 'funnel':
+        this.tone(out, { type: 'sawtooth', from: 1750, to: 240, time: 0.2, gain: 0.22 });
+        this.hiss(out, { filter: 'bandpass', from: 4400, to: 1200, time: 0.18, gain: 0.3, q: 2 });
         break;
       case 'railgun':
         this.hiss(out, { filter: 'highpass', from: 3600, to: 700, time: 0.13, gain: 1 });

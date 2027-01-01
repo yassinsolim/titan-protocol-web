@@ -1,7 +1,6 @@
 import { PerspectiveCamera, Vector3 } from 'three';
-import { angleBetween, hitCylinder } from '../combat/geometry.ts';
+import { angleBetween } from '../combat/geometry.ts';
 import type { Unit } from '../combat/unit.ts';
-import { ARENA_RADIUS, type World } from '../combat/world.ts';
 
 const MAX_PITCH = 1.1;
 /** Seconds the camera leaves the view alone after the pilot moved it. */
@@ -13,6 +12,9 @@ const aim = new Vector3();
 const eye = new Vector3();
 const pivot = new Vector3();
 const forward = new Vector3();
+
+/** Room between the mech's side and the middle of the picture, in metres. */
+const SHOULDER = 0.5;
 
 /** Third-person camera: free look, pulled gently toward the locked target. */
 export class CameraRig {
@@ -27,7 +29,6 @@ export class CameraRig {
   /** Last target, which the view stays on while its wreck burns. */
   private watched: Unit | null = null;
   private kick = 0;
-  private distance = 19;
   private readonly smooth = new Vector3();
 
   reset(player: Unit): void {
@@ -85,7 +86,7 @@ export class CameraRig {
     }
   }
 
-  update(player: Unit, world: World, time: number, dt: number): void {
+  update(player: Unit, time: number, dt: number): void {
     const { camera } = this;
     this.smooth.lerp(player.pos, 1 - Math.exp(-14 * dt));
     const h = player.body.height;
@@ -93,21 +94,11 @@ export class CameraRig {
     const rz = Math.sin(this.yaw);
     // Higher when looking down, or the mech would cover what it fights.
     const above = h * (0.98 + 0.55 * Math.max(0, -this.pitch));
-    pivot.set(this.smooth.x + rx * 2.6, this.smooth.y + above, this.smooth.z + rz * 2.6);
+    const aside = player.body.radius + SHOULDER;
+    pivot.set(this.smooth.x + rx * aside, this.smooth.y + above, this.smooth.z + rz * aside);
     forward.set(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
-    let want = h * 1.75 + this.kick * 2.5;
-    eye.copy(pivot).addScaledVector(forward, -want);
-    for (const p of world.pillars) {
-      if (!p.standing) continue;
-      const t = hitCylinder(pivot, eye, p.x, p.z, p.radius + 0.8, 0, p.height + 0.8);
-      if (t > 0) want = Math.min(want, Math.max(5, t * want));
-    }
-    const out = Math.hypot(eye.x, eye.z);
-    const limit = ARENA_RADIUS - 1;
-    if (out > limit && eye.y < 14) want = Math.max(6, want - (out - limit) * 1.1);
-    // Comes in at once when something is in the way, and drifts back out.
-    this.distance += (want - this.distance) * (want < this.distance ? 1 - Math.exp(-25 * dt) : 1 - Math.exp(-4 * dt));
-    camera.position.copy(pivot).addScaledVector(forward, -this.distance);
+    // Keeps its distance at walls and pillars: the arena cuts away what stands in front of the mech.
+    camera.position.copy(pivot).addScaledVector(forward, -h * 1.75 - this.kick * 2.5);
     camera.position.y = Math.max(0.9, camera.position.y);
 
     this.trauma = Math.max(0, this.trauma - 1.7 * dt);

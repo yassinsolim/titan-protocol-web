@@ -5,14 +5,15 @@ import { Sound } from './audio/sound.ts';
 import type { Unit, WorldEvent } from './combat/unit.ts';
 import { arenaPillars } from './combat/pillar.ts';
 import { Hud } from './hud/hud.ts';
-import { $, Menu, showResults } from './hud/menu.ts';
+import { $, Menu, showResults, type Sortie } from './hud/menu.ts';
 import { Input } from './input/input.ts';
 import { GoliathModel } from './mech/goliath.ts';
 import { Hangar } from './mech/hangar.ts';
 import { MechModel } from './mech/model.ts';
 import { FRAMES } from './mech/parts.ts';
-import { Battle, type ModeId, type RivalId } from './modes/battle.ts';
-import { loadSave, record, storeSave } from './modes/save.ts';
+import { FunnelModel, SeraphModel } from './mech/seraph.ts';
+import { Battle } from './modes/battle.ts';
+import { loadoutHash, loadSave, parseLoadoutHash, record, storeSave } from './modes/save.ts';
 import { Arena } from './render/arena.ts';
 import { CameraRig } from './render/camera.ts';
 import { Effects } from './render/effects.ts';
@@ -26,6 +27,8 @@ const TOUCH = matchMedia('(pointer: coarse)').matches;
 
 function start(): void {
   const save = loadSave();
+  // A shared link brings its own mech.
+  save.loadout = parseLoadoutHash(location.hash) ?? save.loadout;
   const rig = new CameraRig();
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   rig.steady = still;
@@ -41,8 +44,8 @@ function start(): void {
 
   let state: State = 'hangar';
   let battle: Battle | null = null;
-  const mechs = new Map<Unit, MechModel>();
-  let goliath: { unit: Unit; model: GoliathModel } | null = null;
+  const models = new Map<Unit, MechModel | FunnelModel>();
+  let boss: { unit: Unit; model: GoliathModel | SeraphModel } | null = null;
   /** Time in the fight; it slows down with the action. */
   let fightTime = 0;
   let realTime = 0;
@@ -53,10 +56,19 @@ function start(): void {
     change: () => {
       hangar.fit(save.loadout);
       storeSave(save);
+      // The address always fits the mech once there is one in it.
+      if (location.hash) history.replaceState(null, '', loadoutHash(save.loadout));
     },
     sortie: launch,
   });
   hangar.fit(save.loadout);
+  addEventListener('hashchange', () => {
+    const shared = parseLoadoutHash(location.hash);
+    if (!shared) return;
+    save.loadout = shared;
+    menu.refresh();
+    hangar.fit(shared);
+  });
 
   function setState(next: State): void {
     state = next;
@@ -86,9 +98,9 @@ function start(): void {
     Promise.resolve(canvas.requestPointerLock?.()).catch(() => undefined);
   }
 
-  function launch(mode: ModeId, rival?: RivalId): void {
+  function launch({ mode, rival, boss: bossId }: Sortie): void {
     clearFight();
-    battle = new Battle({ mode, rival, loadout: save.loadout });
+    battle = new Battle({ mode, rival, boss: bossId, loadout: save.loadout });
     arena.reset();
     fightTime = heat = 0;
     slow = { scale: 1, left: 0 };
@@ -98,10 +110,10 @@ function start(): void {
   }
 
   function clearFight(): void {
-    for (const m of mechs.values()) m.dispose();
-    mechs.clear();
-    goliath?.model.dispose();
-    goliath = null;
+    for (const m of models.values()) m.dispose();
+    models.clear();
+    boss?.model.dispose();
+    boss = null;
     effects.clear();
     battle = null;
   }
@@ -116,24 +128,24 @@ function start(): void {
   function syncModels(units: readonly Unit[]): void {
     for (const u of units) {
       if (u.kind === 'boss') {
-        if (goliath?.unit === u) continue;
-        goliath?.model.dispose();
-        goliath = { unit: u, model: new GoliathModel(metal) };
-        arena.scene.add(goliath.model.root);
-      } else if (!mechs.has(u)) {
-        const m = new MechModel(u.loadout!, FRAMES[u.loadout!.frame].muzzle, metal);
-        mechs.set(u, m);
+        if (boss?.unit === u) continue;
+        boss?.model.dispose();
+        boss = { unit: u, model: u.grounded ? new GoliathModel(metal) : new SeraphModel(metal) };
+        arena.scene.add(boss.model.root);
+      } else if (!models.has(u)) {
+        const m = u.loadout ? new MechModel(u.loadout, FRAMES[u.loadout.frame].muzzle, metal) : new FunnelModel(metal);
+        models.set(u, m);
         arena.scene.add(m.root);
       }
     }
-    for (const [u, m] of mechs) {
+    for (const [u, m] of models) {
       if (units.includes(u)) continue;
       m.dispose();
-      mechs.delete(u);
+      models.delete(u);
     }
-    if (goliath && !units.includes(goliath.unit)) {
-      goliath.model.dispose();
-      goliath = null;
+    if (boss && !units.includes(boss.unit)) {
+      boss.model.dispose();
+      boss = null;
     }
   }
 
@@ -145,8 +157,8 @@ function start(): void {
     const near = (at: Vector3, reach: number) => Math.max(0, 1 - at.distanceTo(player.pos) / reach);
     switch (e.type) {
       case 'shot':
-        if (e.unit.kind === 'boss') goliath?.model.kick();
-        else mechs.get(e.unit)?.kick(e.side);
+        if (e.unit.kind === 'boss') boss?.model.kick();
+        else models.get(e.unit)?.kick(e.side);
         if (e.unit === player) rig.shake(e.weapon === 'railgun' ? 0.5 : e.weapon === 'bazooka' ? 0.42 : 0.045);
         break;
       case 'hit':
@@ -190,10 +202,12 @@ function start(): void {
         break;
       }
       case 'death':
+        if (e.unit.kind === 'drone') break;
         if (e.unit.kind === 'boss') slow = { scale: 0.22, left: 2.6 };
         else if (b.world.enemiesOf(player).length === 0 || e.unit === player) slow = { scale: 0.3, left: 0.9 };
         break;
       case 'collapse':
+        if (e.unit.kind === 'drone') break;
         rig.shake(e.unit.kind === 'boss' ? 1 : 0.6);
         if (e.unit.kind === 'boss') slow = { scale: 0.35, left: 0.8 };
         break;
@@ -224,15 +238,13 @@ function start(): void {
     syncModels(world.units);
     for (const e of world.events) present(e, b);
     world.events.length = 0;
-    for (const [u, m] of mechs) m.update(u, fightTime, dt);
-    const boss = b.boss;
-    if (goliath) {
-      goliath.model.update(goliath.unit, boss, fightTime, dt);
-      if (boss) effects.guide(boss, goliath.unit);
-    }
-    rig.update(player, world, realTime, real);
+    for (const [u, m] of models) m.update(u, fightTime, dt);
+    const brain = b.boss;
+    boss?.model.update(boss.unit, brain, fightTime, dt);
+    rig.update(player, realTime, real);
     arena.follow(player.pos);
-    effects.update(world, boss, fightTime, dt);
+    arena.reveal(rig.camera, player);
+    effects.update(world, brain, fightTime, dt);
     hud.update(b, rig.camera, rig.yaw, rig.locked, stage.fps, real);
     sound.update(state === 'fight' ? player : null, rig.camera, heat);
   }
@@ -249,6 +261,7 @@ function start(): void {
     fly.set(side, Number(input.holds('jump')) - Number(input.holds('dash')), -ahead).multiplyScalar(26 * real);
     camera.position.add(fly.applyQuaternion(camera.quaternion));
     camera.position.y = Math.max(0.5, camera.position.y);
+    if (battle) arena.reveal(camera, battle.player);
     if (input.take('save')) savePhoto();
   }
 
@@ -343,7 +356,7 @@ function start(): void {
   $('sound').textContent = save.muted ? 'Sound: off' : 'Sound: on';
   for (const id of ['open-controls', 'pause-controls']) $(id).addEventListener('click', () => $<HTMLDialogElement>('controls').showModal());
   $('resume').addEventListener('click', () => setState('fight'));
-  const again = () => launch(battle!.mode, battle!.rival);
+  const again = () => launch({ mode: battle!.mode, rival: battle!.rival, boss: battle!.bossId });
   $('restart').addEventListener('click', again);
   $('again').addEventListener('click', again);
   $('leave').addEventListener('click', toHangar);

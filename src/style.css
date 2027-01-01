@@ -35,8 +35,8 @@ h1 { font-size: 68px; line-height: 0.82; font-weight: 800; font-stretch: 62%; te
 .sortie.boss { border-color: #e03c2c; padding-block: 13px; }
 .sortie.boss strong { font-size: 24px; }
 .tools { display: flex; gap: 8px; margin-top: auto; }
-.tools button, .actions button, dialog button, #photo button { background: var(--panel); border: 1px solid var(--line); padding: 9px 16px; }
-.tools button:hover, .actions button:hover, dialog button:hover, #photo button:hover { border-color: var(--bone); }
+.tools button, #share, .actions button, dialog button, #photo button { background: var(--panel); border: 1px solid var(--line); padding: 9px 16px; }
+.tools button:hover, #share:hover, .actions button:hover, dialog button:hover, #photo button:hover { border-color: var(--bone); }
 
 .garage { width: 400px; background: var(--panel); padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; }
 #parts { display: grid; gap: 13px; }
@@ -48,8 +48,9 @@ legend b { color: var(--bone); font-weight: 600; }
 .options button:hover { background: rgb(236 230 214 / 0.18); }
 .options button[aria-pressed='true'] { background: rgb(236 230 214 / 0.2); border-color: var(--orange); }
 .note { font-size: 14px; color: var(--muted); margin-top: 4px; min-height: 18px; }
-.options.paint { grid-template-columns: repeat(5, 1fr); }
+.options.paint { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }
 .options.paint button { height: 30px; padding: 0; background: linear-gradient(105deg, var(--main) 68%, var(--trim) 68%); }
+.options.paint button:not(:focus-visible) { outline: 1px solid rgb(255 255 255 / 0.22); outline-offset: -1px; }
 #stats { display: grid; gap: 7px; margin-top: auto; }
 #stats div { display: grid; grid-template-columns: 112px 1fr 52px; align-items: center; gap: 4px 10px; }
 #stats dt { color: var(--muted); font-size: 14px; }
