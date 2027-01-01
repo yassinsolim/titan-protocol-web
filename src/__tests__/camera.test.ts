@@ -15,7 +15,7 @@ function view(frame: FrameId, x: number, z: number, yaw: number) {
   rig.camera.aspect = 16 / 9;
   rig.steady = true;
   rig.reset(mech);
-  for (let i = 0; i < 240; i++) rig.update(mech, world, i / 60, 1 / 60);
+  for (let i = 0; i < 240; i++) rig.update(mech, i / 60, 1 / 60);
   rig.camera.updateMatrixWorld();
   const { height, radius } = FRAMES[frame];
   let covers = false;
@@ -46,21 +46,7 @@ describe('camera', () => {
     }
   });
 
-  it('never ends up inside a pillar behind the mech', () => {
-    const { pillars } = new World(seeded(1));
-    for (const p of pillars) {
-      const out = p.radius + FRAMES.vanguard.radius + 0.1;
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2;
-        const { rig, covers } = view('vanguard', p.x + Math.sin(a) * out, p.z + Math.cos(a) * out, a);
-        const c = rig.camera.position;
-        if (c.y < p.height) expect(Math.hypot(c.x - p.x, c.z - p.z)).toBeGreaterThan(p.radius);
-        expect(covers).toBe(false);
-      }
-    }
-  });
-
-  it('stays out of pillars while the mech boosts around them', () => {
+  it('keeps the mech in the picture while it boosts around pillars', () => {
     const random = seeded(9);
     const world = new World(random);
     const mech = world.add(Unit.mech('A', 0, DEFAULT_LOADOUT), 0, -62);
@@ -68,7 +54,6 @@ describe('camera', () => {
     rig.steady = true;
     rig.camera.aspect = 16 / 9;
     rig.reset(mech);
-    let inside = 0;
     let unseen = 0;
     for (let i = 0; i < 60 * 240; i++) {
       if (i % 40 === 0) {
@@ -82,16 +67,13 @@ describe('camera', () => {
       rig.yaw += Math.sin(i / 70) * 0.04;
       rig.pitch = Math.sin(i / 110) * 0.5;
       world.step(1 / 60);
-      rig.update(mech, world, i / 60, 1 / 60);
-      const c = rig.camera.position;
-      if (world.pillars.some((p) => p.standing && c.y < p.height && Math.hypot(c.x - p.x, c.z - p.z) < p.radius)) inside++;
+      rig.update(mech, i / 60, 1 / 60);
       rig.camera.updateMatrixWorld();
       const chest = mech.pos.clone().setY(mech.pos.y + mech.body.height * 0.7).project(rig.camera);
       if (chest.z > 1 || Math.abs(chest.x) > 1 || Math.abs(chest.y) > 1) unseen++;
     }
-    expect(inside).toBe(0);
-    // Hard looks up and boosts take it out for a moment.
-    expect(unseen / (60 * 240)).toBeLessThan(0.06);
+    // Hard looks up at the wall take it out for a moment.
+    expect(unseen / (60 * 240)).toBeLessThan(0.02);
   });
 
   it('sits at its usual distance in the open', () => {

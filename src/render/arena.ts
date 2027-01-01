@@ -1,10 +1,11 @@
 import {
   BackSide, BoxGeometry, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DynamicDrawUsage, Fog, Group, HemisphereLight,
   InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PMREMGenerator, Scene, ShaderMaterial,
-  SphereGeometry, Vector3, type WebGLRenderer,
+  SphereGeometry, Vector3, Vector4, type Camera, type WebGLRenderer,
 } from 'three';
 import { seeded } from '../combat/geometry.ts';
 import { PANELS, type Pillar } from '../combat/pillar.ts';
+import type { Unit } from '../combat/unit.ts';
 import { ARENA_RADIUS } from '../combat/world.ts';
 import { Assembly, loft, plate } from '../mech/shape.ts';
 import { floorMarkings, type Surface } from './textures.ts';
@@ -34,6 +35,14 @@ const SKY = {
     }`,
 };
 
+/** Dissolves what stands between the camera and the mech: a dithered tube along the line of sight. */
+const SEE_THROUGH = `
+  float along = dot(-vViewPosition, subject.xyz) / max(dot(subject.xyz, subject.xyz), 1e-4);
+  float aside = distance(-vViewPosition, subject.xyz * clamp(along, 0., 1.));
+  float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+  if (along < .95 && smoothstep(subject.w, subject.w * 1.35, aside) <= grain) discard;
+`;
+
 const hidden = new Matrix4().makeScale(0, 0, 0);
 
 /** The colosseum: floor, stands, cover and light. */
@@ -44,6 +53,9 @@ export class Arena {
   private readonly cores: Mesh[] = [];
   private readonly stumps: Mesh[] = [];
   private readonly pillars: readonly Pillar[];
+  private readonly at = new Vector3();
+  /** Centre of the player's mech as the camera sees it, and the radius to keep clear around it. */
+  private readonly subject = { value: new Vector4() };
 
   constructor(renderer: WebGLRenderer, metal: Surface, ground: Surface, pillars: readonly Pillar[]) {
     const { scene, sun } = this;
@@ -83,6 +95,13 @@ export class Arena {
     const step = 2;
     this.sun.target.position.set(Math.round(at.x / step) * step, 0, Math.round(at.z / step) * step);
     this.sun.position.copy(this.sun.target.position).addScaledVector(SUN, 160);
+  }
+
+  /** Lets the camera see a mech through the pillars in front of it. */
+  reveal(camera: Camera, unit: Unit): void {
+    camera.updateMatrixWorld();
+    const { x, y, z } = unit.centre(this.at).applyMatrix4(camera.matrixWorldInverse);
+    this.subject.value.set(x, y, z, unit.body.height * 0.55);
   }
 
   private buildFloor(ground: Surface): void {
@@ -176,6 +195,13 @@ export class Arena {
       concrete: new MeshStandardMaterial({ color: 0x9c958a, roughness: 1, ...ground }),
       steel: new MeshStandardMaterial({ color: 0x5f6b72, metalness: 0.65, roughness: 0.95, ...metal }),
     };
+    for (const skin of [core, skins.concrete, skins.steel]) {
+      skin.onBeforeCompile = (shader) => {
+        shader.uniforms.subject = this.subject;
+        shader.fragmentShader = `uniform vec4 subject;\n${shader.fragmentShader}`
+          .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${SEE_THROUGH}`);
+      };
+    }
     for (const p of this.pillars) {
       const inner = new Mesh(new CylinderGeometry(p.radius * 0.72, p.radius * 0.8, p.height - 0.4, 10), core);
       inner.position.set(p.x, p.height / 2 - 0.2, p.z);

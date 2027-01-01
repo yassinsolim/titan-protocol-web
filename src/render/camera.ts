@@ -1,7 +1,7 @@
 import { PerspectiveCamera, Vector3 } from 'three';
-import { angleBetween, hitCylinder } from '../combat/geometry.ts';
+import { angleBetween } from '../combat/geometry.ts';
 import type { Unit } from '../combat/unit.ts';
-import { ARENA_RADIUS, type World } from '../combat/world.ts';
+import { ARENA_RADIUS } from '../combat/world.ts';
 
 const MAX_PITCH = 1.1;
 /** Seconds the camera leaves the view alone after the pilot moved it. */
@@ -13,14 +13,9 @@ const aim = new Vector3();
 const eye = new Vector3();
 const pivot = new Vector3();
 const forward = new Vector3();
-const body = new Vector3();
 
 /** Shortest way the arena wall may push the camera to its pivot. */
 const CLOSEST = 5;
-/** The same for pillars, in mech heights. Any closer and the mech would leave the picture. */
-const PILLAR_CLOSEST = 1.05;
-/** Room the camera keeps to pillars. */
-const CLEARANCE = 0.8;
 /** How far the view rises and moves over the shoulder when it has no room behind, in mech heights. */
 const RISE = 0.62;
 const ASIDE = 0.34;
@@ -103,7 +98,7 @@ export class CameraRig {
     }
   }
 
-  update(player: Unit, world: World, time: number, dt: number): void {
+  update(player: Unit, time: number, dt: number): void {
     const { camera } = this;
     this.smooth.lerp(player.pos, 1 - Math.exp(-14 * dt));
     const h = player.body.height;
@@ -118,24 +113,15 @@ export class CameraRig {
     forward.set(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
     const want = h * 1.75 + this.kick * 2.5;
     place(0);
-    const squeeze = Math.min(1, Math.max(0, 1.25 * (1 - this.room(world, want, h) / want)));
-    // Rises quickly when the mech backs into something, and sinks slowly enough not to bob between pillars.
+    const squeeze = Math.min(1, Math.max(0, 1.25 * (1 - this.room(want) / want)));
+    // Rises quickly when the mech backs into the wall, and sinks slowly enough not to bob along it.
     this.cramped += (squeeze - this.cramped) * (1 - Math.exp(-(squeeze > this.cramped ? 9 : 3) * dt));
     place(this.cramped);
-    body.copy(this.smooth).setY(pivot.y);
-    // The smoothed position cuts corners that the mech went around.
-    this.leavePillars(world, body);
-    for (const p of world.pillars) {
-      // The pivot itself must not end up inside a pillar beside the mech.
-      const t = p.standing ? hitCylinder(body, pivot, p.x, p.z, p.radius + CLEARANCE, 0, p.height + CLEARANCE) : -1;
-      if (t >= 0) pivot.lerpVectors(body, pivot, t);
-    }
-    const room = this.room(world, want, h);
+    const room = this.room(want);
     // Comes in at once when something is in the way, and drifts back out.
     this.distance = Math.min(room, this.distance + (room - this.distance) * (1 - Math.exp(-4 * dt)));
     camera.position.copy(pivot).addScaledVector(forward, -this.distance);
     camera.position.y = Math.max(0.9, camera.position.y);
-    this.leavePillars(world, camera.position);
 
     this.trauma = Math.max(0, this.trauma - 1.7 * dt);
     this.kick *= Math.exp(-5 * dt);
@@ -147,32 +133,11 @@ export class CameraRig {
     camera.updateProjectionMatrix();
   }
 
-  /** Free way behind the pivot, up to `want`. */
-  private room(world: World, want: number, height: number): number {
+  /** Way to the arena wall behind the pivot, up to `want`. Pillars do not count: the arena dissolves those in the way. */
+  private room(want: number): number {
     eye.copy(pivot).addScaledVector(forward, -want);
-    let free = want;
     const out = Math.hypot(eye.x, eye.z);
     const limit = ARENA_RADIUS + (eye.y < WALL_TOP ? -1 : LEDGE);
-    if (out > limit) free = Math.min(free, want - (out - limit) * 1.1);
-    free = Math.max(CLOSEST, free);
-    const closest = Math.min(free, height * PILLAR_CLOSEST);
-    for (const p of world.pillars) {
-      if (!p.standing) continue;
-      const t = hitCylinder(pivot, eye, p.x, p.z, p.radius + CLEARANCE, 0, p.height + CLEARANCE);
-      if (t >= 0) free = Math.min(free, Math.max(closest, t * want));
-    }
-    return free;
-  }
-
-  /** Moves a point that is inside a pillar out through its nearest side. */
-  private leavePillars(world: World, at: Vector3): void {
-    for (const p of world.pillars) {
-      if (!p.standing || at.y > p.height + CLEARANCE) continue;
-      const gap = Math.hypot(at.x - p.x, at.z - p.z);
-      const least = p.radius + CLEARANCE;
-      if (gap >= least) continue;
-      at.x = p.x + ((at.x - p.x) * least) / (gap || 1);
-      at.z = p.z + ((at.z - p.z) * least) / (gap || 1);
-    }
+    return out > limit ? Math.max(CLOSEST, want - (out - limit) * 1.1) : want;
   }
 }

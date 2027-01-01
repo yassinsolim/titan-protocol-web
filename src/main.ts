@@ -241,8 +241,9 @@ function start(): void {
     for (const [u, m] of models) m.update(u, fightTime, dt);
     const brain = b.boss;
     boss?.model.update(boss.unit, brain, fightTime, dt);
-    rig.update(player, world, realTime, real);
+    rig.update(player, realTime, real);
     arena.follow(player.pos);
+    arena.reveal(rig.camera, player);
     effects.update(world, brain, fightTime, dt);
     hud.update(b, rig.camera, rig.yaw, rig.locked, stage.fps, real);
     sound.update(state === 'fight' ? player : null, rig.camera, heat);
@@ -260,6 +261,7 @@ function start(): void {
     fly.set(side, Number(input.holds('jump')) - Number(input.holds('dash')), -ahead).multiplyScalar(26 * real);
     camera.position.add(fly.applyQuaternion(camera.quaternion));
     camera.position.y = Math.max(0.5, camera.position.y);
+    if (battle) arena.reveal(camera, battle.player);
     if (input.take('save')) savePhoto();
   }
 
