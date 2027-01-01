@@ -13,6 +13,21 @@ const aim = new Vector3();
 const eye = new Vector3();
 const pivot = new Vector3();
 const forward = new Vector3();
+const body = new Vector3();
+
+/** Shortest way the arena wall may push the camera to its pivot. */
+const CLOSEST = 5;
+/** The same for pillars, in mech heights. Any closer and the mech would leave the picture. */
+const PILLAR_CLOSEST = 1.05;
+/** Room the camera keeps to pillars. */
+const CLEARANCE = 0.8;
+/** How far the view rises and moves over the shoulder when it has no room behind, in mech heights. */
+const RISE = 0.62;
+const ASIDE = 0.34;
+const SHOULDER = 2.6;
+/** Above the arena wall the view may back out over its ledge, as far as the stands. */
+const WALL_TOP = 15;
+const LEDGE = 4;
 
 /** Third-person camera: free look, pulled gently toward the locked target. */
 export class CameraRig {
@@ -28,6 +43,8 @@ export class CameraRig {
   private watched: Unit | null = null;
   private kick = 0;
   private distance = 19;
+  /** 0 with room behind the mech, 1 with its back to a wall. */
+  private cramped = 0;
   private readonly smooth = new Vector3();
 
   reset(player: Unit): void {
@@ -36,6 +53,7 @@ export class CameraRig {
     this.trauma = this.kick = 0;
     this.watched = null;
     this.smooth.copy(player.pos);
+    this.cramped = 0;
   }
 
   look(dx: number, dy: number): void {
@@ -93,22 +111,31 @@ export class CameraRig {
     const rz = Math.sin(this.yaw);
     // Higher when looking down, or the mech would cover what it fights.
     const above = h * (0.98 + 0.55 * Math.max(0, -this.pitch));
-    pivot.set(this.smooth.x + rx * 2.6, this.smooth.y + above, this.smooth.z + rz * 2.6);
+    const place = (share: number) => {
+      const aside = SHOULDER + h * ASIDE * share;
+      pivot.set(this.smooth.x + rx * aside, this.smooth.y + above + h * RISE * share, this.smooth.z + rz * aside);
+    };
     forward.set(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
-    let want = h * 1.75 + this.kick * 2.5;
-    eye.copy(pivot).addScaledVector(forward, -want);
+    const want = h * 1.75 + this.kick * 2.5;
+    place(0);
+    const squeeze = Math.min(1, Math.max(0, 1.25 * (1 - this.room(world, want, h) / want)));
+    // Rises quickly when the mech backs into something, and sinks slowly enough not to bob between pillars.
+    this.cramped += (squeeze - this.cramped) * (1 - Math.exp(-(squeeze > this.cramped ? 9 : 3) * dt));
+    place(this.cramped);
+    body.copy(this.smooth).setY(pivot.y);
+    // The smoothed position cuts corners that the mech went around.
+    this.leavePillars(world, body);
     for (const p of world.pillars) {
-      if (!p.standing) continue;
-      const t = hitCylinder(pivot, eye, p.x, p.z, p.radius + 0.8, 0, p.height + 0.8);
-      if (t > 0) want = Math.min(want, Math.max(5, t * want));
+      // The pivot itself must not end up inside a pillar beside the mech.
+      const t = p.standing ? hitCylinder(body, pivot, p.x, p.z, p.radius + CLEARANCE, 0, p.height + CLEARANCE) : -1;
+      if (t >= 0) pivot.lerpVectors(body, pivot, t);
     }
-    const out = Math.hypot(eye.x, eye.z);
-    const limit = ARENA_RADIUS - 1;
-    if (out > limit && eye.y < 14) want = Math.max(6, want - (out - limit) * 1.1);
+    const room = this.room(world, want, h);
     // Comes in at once when something is in the way, and drifts back out.
-    this.distance += (want - this.distance) * (want < this.distance ? 1 - Math.exp(-25 * dt) : 1 - Math.exp(-4 * dt));
+    this.distance = Math.min(room, this.distance + (room - this.distance) * (1 - Math.exp(-4 * dt)));
     camera.position.copy(pivot).addScaledVector(forward, -this.distance);
     camera.position.y = Math.max(0.9, camera.position.y);
+    this.leavePillars(world, camera.position);
 
     this.trauma = Math.max(0, this.trauma - 1.7 * dt);
     this.kick *= Math.exp(-5 * dt);
@@ -118,5 +145,34 @@ export class CameraRig {
     camera.rotation.set(this.pitch, this.yaw + Math.PI, Math.sin(time * 64 + 4) * s * 0.03, 'YXZ');
     camera.fov = 62 + this.kick * 13;
     camera.updateProjectionMatrix();
+  }
+
+  /** Free way behind the pivot, up to `want`. */
+  private room(world: World, want: number, height: number): number {
+    eye.copy(pivot).addScaledVector(forward, -want);
+    let free = want;
+    const out = Math.hypot(eye.x, eye.z);
+    const limit = ARENA_RADIUS + (eye.y < WALL_TOP ? -1 : LEDGE);
+    if (out > limit) free = Math.min(free, want - (out - limit) * 1.1);
+    free = Math.max(CLOSEST, free);
+    const closest = Math.min(free, height * PILLAR_CLOSEST);
+    for (const p of world.pillars) {
+      if (!p.standing) continue;
+      const t = hitCylinder(pivot, eye, p.x, p.z, p.radius + CLEARANCE, 0, p.height + CLEARANCE);
+      if (t >= 0) free = Math.min(free, Math.max(closest, t * want));
+    }
+    return free;
+  }
+
+  /** Moves a point that is inside a pillar out through its nearest side. */
+  private leavePillars(world: World, at: Vector3): void {
+    for (const p of world.pillars) {
+      if (!p.standing || at.y > p.height + CLEARANCE) continue;
+      const gap = Math.hypot(at.x - p.x, at.z - p.z);
+      const least = p.radius + CLEARANCE;
+      if (gap >= least) continue;
+      at.x = p.x + ((at.x - p.x) * least) / (gap || 1);
+      at.z = p.z + ((at.z - p.z) * least) / (gap || 1);
+    }
   }
 }
