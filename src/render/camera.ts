@@ -1,0 +1,122 @@
+import { PerspectiveCamera, Vector3 } from 'three';
+import { angleBetween, hitCylinder } from '../combat/geometry.ts';
+import type { Unit } from '../combat/unit.ts';
+import { ARENA_RADIUS, type World } from '../combat/world.ts';
+
+const MAX_PITCH = 1.1;
+/** Seconds the camera leaves the view alone after the pilot moved it. */
+const HANDS_OFF = 0.35;
+/** Cosine of the cone in which weapons track the target by themselves. */
+const LOCK_CONE = Math.cos(0.5);
+
+const aim = new Vector3();
+const eye = new Vector3();
+const pivot = new Vector3();
+const forward = new Vector3();
+
+/** Third-person camera: free look, pulled gently toward the locked target. */
+export class CameraRig {
+  readonly camera = new PerspectiveCamera(62, 1, 0.3, 1400);
+  yaw = 0;
+  pitch = -0.1;
+  /** True while the target is inside the lock cone. */
+  locked = false;
+  steady = false;
+  private sinceLook = 1;
+  private trauma = 0;
+  /** Last target, which the view stays on while its wreck burns. */
+  private watched: Unit | null = null;
+  private kick = 0;
+  private distance = 19;
+  private readonly smooth = new Vector3();
+
+  reset(player: Unit): void {
+    this.yaw = player.yaw;
+    this.pitch = -0.08;
+    this.trauma = this.kick = 0;
+    this.watched = null;
+    this.smooth.copy(player.pos);
+  }
+
+  look(dx: number, dy: number): void {
+    if (dx === 0 && dy === 0) return;
+    this.sinceLook = 0;
+    this.yaw -= dx;
+    this.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, this.pitch - dy));
+  }
+
+  shake(amount: number): void {
+    if (!this.steady) this.trauma = Math.min(1, this.trauma + amount);
+  }
+
+  /** Widens the view for a moment, for the quick boost. */
+  punch(): void {
+    if (!this.steady) this.kick = 1;
+  }
+
+  /** Turns the view toward the target and writes where the weapons should point. */
+  aimAt(player: Unit, dt: number): void {
+    this.sinceLook += dt;
+    const t = player.target ?? this.watched;
+    this.watched = t;
+    forward.set(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
+    eye.copy(player.pos).y += player.body.height * 0.8;
+    this.locked = false;
+    if (t) {
+      t.centre(aim).sub(eye);
+      const flat = Math.hypot(aim.x, aim.z);
+      const wantYaw = Math.atan2(aim.x, aim.z);
+      const wantPitch = Math.atan2(aim.y, flat) * 0.75 - 0.06;
+      if (this.sinceLook > HANDS_OFF) {
+        const pull = 1 - Math.exp(-6.5 * dt);
+        this.yaw += angleBetween(this.yaw, wantYaw) * pull;
+        this.pitch += (wantPitch - this.pitch) * pull;
+      }
+      this.locked = t.alive && aim.normalize().dot(forward) > LOCK_CONE;
+    }
+    const { intent } = player;
+    if (this.locked) {
+      t!.centre(intent.aim);
+      intent.aimVelocity.copy(t!.vel).add(t!.burst);
+    } else {
+      intent.aim.copy(eye).addScaledVector(forward, 140);
+      if (intent.aim.y < 0) intent.aim.copy(eye).addScaledVector(forward, eye.y / -forward.y);
+      intent.aimVelocity.set(0, 0, 0);
+    }
+  }
+
+  update(player: Unit, world: World, time: number, dt: number): void {
+    const { camera } = this;
+    this.smooth.lerp(player.pos, 1 - Math.exp(-14 * dt));
+    const h = player.body.height;
+    const rx = -Math.cos(this.yaw);
+    const rz = Math.sin(this.yaw);
+    // Higher when looking down, or the mech would cover what it fights.
+    const above = h * (0.98 + 0.55 * Math.max(0, -this.pitch));
+    pivot.set(this.smooth.x + rx * 2.6, this.smooth.y + above, this.smooth.z + rz * 2.6);
+    forward.set(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
+    let want = h * 1.75 + this.kick * 2.5;
+    eye.copy(pivot).addScaledVector(forward, -want);
+    for (const p of world.pillars) {
+      if (!p.standing) continue;
+      const t = hitCylinder(pivot, eye, p.x, p.z, p.radius + 0.8, 0, p.height + 0.8);
+      if (t > 0) want = Math.min(want, Math.max(5, t * want));
+    }
+    const out = Math.hypot(eye.x, eye.z);
+    const limit = ARENA_RADIUS - 1;
+    if (out > limit && eye.y < 14) want = Math.max(6, want - (out - limit) * 1.1);
+    // Comes in at once when something is in the way, and drifts back out.
+    this.distance += (want - this.distance) * (want < this.distance ? 1 - Math.exp(-25 * dt) : 1 - Math.exp(-4 * dt));
+    camera.position.copy(pivot).addScaledVector(forward, -this.distance);
+    camera.position.y = Math.max(0.9, camera.position.y);
+
+    this.trauma = Math.max(0, this.trauma - 1.7 * dt);
+    this.kick *= Math.exp(-5 * dt);
+    const s = this.trauma * this.trauma;
+    camera.position.x += Math.sin(time * 71) * s * 0.7;
+    camera.position.y += Math.sin(time * 83 + 2) * s * 0.7;
+    camera.rotation.set(this.pitch, this.yaw + Math.PI, Math.sin(time * 64 + 4) * s * 0.03, 'YXZ');
+    camera.fov = 62 + this.kick * 13;
+    camera.updateProjectionMatrix();
+  }
+}
