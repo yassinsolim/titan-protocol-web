@@ -1,7 +1,7 @@
-import { FRAMES, FRAME_IDS, LEFT_ARMS, PAINTS, PAINT_IDS, PODS, POD_IDS, RIGHT_ARMS, WEAPONS, type Loadout } from '../mech/parts.ts';
+import { ACCENT_IDS, ACCENTS, accentColor, FRAMES, FRAME_IDS, LEFT_ARMS, PAINTS, PAINT_IDS, PODS, POD_IDS, RIGHT_ARMS, WEAPONS, type Loadout } from '../mech/parts.ts';
 import { mechStats, sustainedDps, type MechStats } from '../mech/stats.ts';
-import { RIVALS, RIVAL_IDS, type Battle, type ModeId, type RivalId } from '../modes/battle.ts';
-import { arenaRank, type Save } from '../modes/save.ts';
+import { BOSS_IDS, BOSSES, RIVALS, RIVAL_IDS, type Battle, type BossId, type ModeId, type RivalId } from '../modes/battle.ts';
+import { arenaRank, loadoutHash, type Save } from '../modes/save.ts';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -17,6 +17,15 @@ export function clock(seconds: number): string {
   return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths / 10) % 60).padStart(2, '0')}.${tenths % 10}`;
 }
 
+/** What a sortie button starts. */
+export interface Sortie {
+  mode: ModeId;
+  rival?: RivalId;
+  boss?: BossId;
+}
+
+const css = (color: number) => `#${color.toString(16).padStart(6, '0')}`;
+
 interface Option {
   id: string;
   short: string;
@@ -31,7 +40,7 @@ const pods: Option[] = POD_IDS.map((id, i) => ({
   id, short: ['Missiles', 'Ion cannon', 'Shield'][i]!, name: PODS[id].name, note: PODS[id].note,
 }));
 
-const GROUPS: { slot: Exclude<keyof Loadout, 'paint'>; label: string; options: Option[] }[] = [
+const GROUPS: { slot: Exclude<keyof Loadout, 'paint' | 'accent'>; label: string; options: Option[] }[] = [
   { slot: 'frame', label: 'Frame', options: FRAME_IDS.map((id) => ({ id, short: FRAMES[id].name.split(' ')[0]!, name: FRAMES[id].name, note: FRAMES[id].note })) },
   { slot: 'left', label: 'Left arm', options: weapons(LEFT_ARMS, ['Gatling', 'Railgun', 'Blade']) },
   { slot: 'right', label: 'Right arm', options: weapons(RIGHT_ARMS, ['Rifle', 'Bazooka', 'Laser']) },
@@ -51,12 +60,14 @@ const STATS: { key: keyof MechStats; label: string; most: number; show: (v: numb
 export class Menu {
   private readonly save: Save;
   private readonly onChange: () => void;
+  /** Bring the names in the garage up to date with the save. */
+  private readonly names: (() => void)[] = [];
 
-  constructor(save: Save, on: { change: () => void; sortie: (mode: ModeId, rival?: RivalId) => void }) {
+  constructor(save: Save, on: { change: () => void; sortie: (sortie: Sortie) => void }) {
     this.save = save;
     this.onChange = on.change;
     for (const group of GROUPS) $('parts').append(this.group(group));
-    $('parts').append(this.paints());
+    $('parts').append(this.paints(), this.accents());
     for (const s of STATS) {
       const row = element('div');
       const bar = element('span', '', 'bar');
@@ -70,9 +81,23 @@ export class Menu {
     }
     $('sorties').addEventListener('click', (e) => {
       const button = (e.target as HTMLElement).closest<HTMLElement>('[data-mode]');
-      if (button) on.sortie(button.dataset.mode as ModeId, button.dataset.rival as RivalId | undefined);
+      if (button) on.sortie(button.dataset as unknown as Sortie);
     });
+    $('share').addEventListener('click', () => void this.share());
     this.refresh();
+  }
+
+  /** Copies the address with this mech in it. */
+  private async share(): Promise<void> {
+    history.replaceState(null, '', loadoutHash(this.save.loadout));
+    const button = $('share');
+    try {
+      await navigator.clipboard.writeText(location.href);
+      button.textContent = 'Link copied';
+    } catch {
+      button.textContent = 'Copy it from the address bar';
+    }
+    setTimeout(() => (button.textContent = 'Share this mech'), 2200);
   }
 
   private group({ slot, label, options }: (typeof GROUPS)[number]): HTMLElement {
@@ -110,33 +135,52 @@ export class Menu {
       });
       row.append(b);
     }
-    describe(options.find((o) => o.id === this.save.loadout[slot])!);
+    this.names.push(() => describe(options.find((o) => o.id === this.save.loadout[slot])!));
     box.append(legend, row, note);
     return box;
   }
 
   private paints(): HTMLElement {
+    return this.swatches('paint', 'Paint', PAINT_IDS, PAINTS, (id) => [PAINTS[id].main, accentColor(id, this.save.loadout.accent)]);
+  }
+
+  private accents(): HTMLElement {
+    return this.swatches('accent', 'Accent', ACCENT_IDS, ACCENTS, (id) => {
+      const color = accentColor(this.save.loadout.paint, id);
+      return [color, color];
+    });
+  }
+
+  /** A row of colour buttons; `colors` gives the two tones of each. */
+  private swatches<S extends 'paint' | 'accent'>(
+    slot: S, label: string, ids: readonly Loadout[S][], specs: Record<Loadout[S], { name: string }>, colors: (id: Loadout[S]) => [number, number],
+  ): HTMLElement {
     const box = element('fieldset');
-    const legend = element('legend', 'Paint');
-    const name = element('b', PAINTS[this.save.loadout.paint].name);
+    const legend = element('legend', label);
+    const name = element('b');
     legend.append(name);
     const row = element('div', '', 'options paint');
-    for (const id of PAINT_IDS) {
-      const p = PAINTS[id];
+    const buttons = ids.map((id) => {
       const b = element('button');
       b.type = 'button';
-      b.ariaLabel = b.title = p.name;
-      b.dataset.slot = 'paint';
+      b.ariaLabel = b.title = specs[id].name;
+      b.dataset.slot = slot;
       b.dataset.part = id;
-      b.style.setProperty('--main', `#${p.main.toString(16).padStart(6, '0')}`);
-      b.style.setProperty('--trim', `#${p.trim.toString(16).padStart(6, '0')}`);
       b.addEventListener('click', () => {
-        this.save.loadout = { ...this.save.loadout, paint: id };
-        name.textContent = p.name;
+        this.save.loadout = { ...this.save.loadout, [slot]: id };
         this.changed();
       });
       row.append(b);
-    }
+      return b;
+    });
+    this.names.push(() => {
+      name.textContent = specs[this.save.loadout[slot]].name;
+      buttons.forEach((b, i) => {
+        const [main, trim] = colors(ids[i]!);
+        b.style.setProperty('--main', css(main));
+        b.style.setProperty('--trim', css(trim));
+      });
+    });
     box.append(legend, row);
     return box;
   }
@@ -161,6 +205,7 @@ export class Menu {
   /** Brings buttons, stats and records up to date with the save. */
   refresh(): void {
     const { save } = this;
+    for (const update of this.names) update();
     for (const b of $('parts').querySelectorAll<HTMLElement>('[data-slot]')) {
       b.ariaPressed = String(save.loadout[b.dataset.slot as keyof Loadout] === b.dataset.part);
     }
@@ -179,11 +224,10 @@ export class Menu {
       list.append(box);
       return box;
     };
-    const sortie = (mode: ModeId, name: string, side: string, note: string, rival?: RivalId) => {
+    const sortie = (mode: ModeId, name: string, side: string, note: string, foe: Omit<Sortie, 'mode'> = {}) => {
       const b = element('button', '', `sortie${mode === 'raid' ? ' boss' : ''}`);
       b.type = 'button';
-      b.dataset.mode = mode;
-      if (rival) b.dataset.rival = rival;
+      Object.assign(b.dataset, { mode, ...foe });
       b.append(element('strong', name), element('span', side), element('small', note));
       return b;
     };
@@ -191,10 +235,13 @@ export class Menu {
     for (const id of RIVAL_IDS) {
       const r = RIVALS[id];
       const best = save.duels[id];
-      duels.append(sortie('duel', r.name, best === undefined ? r.title : `Beaten ${clock(best)}`, r.note, id));
+      duels.append(sortie('duel', r.name, best === undefined ? r.title : `Beaten ${clock(best)}`, r.note, { rival: id }));
     }
-    block('Boss raid', save.raid === null ? '' : `Best ${clock(save.raid)}`)
-      .append(sortie('raid', 'GOLIATH-09', '', 'Four legs, a sweeping laser and a second phase.'));
+    const raids = block('Boss raids', '');
+    for (const id of BOSS_IDS) {
+      const best = save.raids[id];
+      raids.append(sortie('raid', BOSSES[id].name, best === undefined ? '' : `Beaten ${clock(best)}`, BOSSES[id].note, { boss: id }));
+    }
     const g = save.gauntlet;
     block('Endless gauntlet', g.score > 0 ? `Wave ${g.wave}` : '')
       .append(sortie('gauntlet', 'Start at wave 1', g.score > 0 ? g.score.toLocaleString('en-US') : '', 'Every wave is stronger. Repair kits drop along the way.'));
@@ -203,7 +250,7 @@ export class Menu {
 
 export function showResults(battle: Battle, best: boolean): void {
   const won = battle.result === 'win';
-  const enemy = battle.mode === 'duel' ? RIVALS[battle.rival].name : 'GOLIATH-09';
+  const enemy = battle.mode === 'duel' ? RIVALS[battle.rival].name : BOSSES[battle.bossId].name;
   $('result-title').textContent = battle.mode === 'gauntlet' ? `Wave ${battle.wave}` : won ? 'Victory' : 'Mech lost';
   $('result-note').textContent = battle.mode === 'gauntlet'
     ? (best ? 'New high score.' : 'Your mech was destroyed.')

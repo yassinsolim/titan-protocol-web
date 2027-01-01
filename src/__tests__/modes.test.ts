@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { seeded } from '../combat/geometry.ts';
 import { Unit } from '../combat/unit.ts';
 import { World } from '../combat/world.ts';
-import { DEFAULT_LOADOUT } from '../mech/parts.ts';
+import { DEFAULT_LOADOUT, type Loadout } from '../mech/parts.ts';
 import { Battle, BOSS_EVERY, RIVALS, RIVAL_IDS, waveAt } from '../modes/battle.ts';
-import { BossBrain, bossPhase, bossTiming, goliath, pickAttack } from '../modes/boss.ts';
+import { bossPhase, weightedPick } from '../modes/boss.ts';
+import { goliath, GoliathBrain, goliathTiming } from '../modes/goliath.ts';
 import { nextRivalPhase, RivalBrain, type Situation } from '../modes/rival.ts';
-import { arenaRank, parseSave, record } from '../modes/save.ts';
+import { arenaRank, loadoutHash, parseLoadoutHash, parseSave, record } from '../modes/save.ts';
 
 const DT = 1 / 60;
 const calm: Situation = {
@@ -38,14 +39,15 @@ describe('GOLIATH-09', () => {
     expect(bossPhase(0.51, 1)).toBe(1);
     expect(bossPhase(0.5, 1)).toBe(2);
     expect(bossPhase(1, 2)).toBe(2);
-    expect(bossTiming('sweep', 2).windup).toBeLessThan(bossTiming('sweep', 1).windup);
+    expect(goliathTiming('sweep', 2).windup).toBeLessThan(goliathTiming('sweep', 1).windup);
   });
 
   it('never repeats an attack', () => {
     const random = seeded(3);
-    let last = pickAttack(null, 50, random());
+    const weights = { a: 4, b: 1, c: 0.01 };
+    let last = weightedPick(weights, null, random());
     for (let i = 0; i < 300; i++) {
-      const next = pickAttack(last, random() * 120, random());
+      const next = weightedPick(weights, last, random());
       expect(next).not.toBe(last);
       last = next;
     }
@@ -55,7 +57,7 @@ describe('GOLIATH-09', () => {
     const world = new World(seeded(2));
     const mech = world.add(Unit.mech('A', 0, DEFAULT_LOADOUT), 0, -50);
     const unit = world.add(goliath(), 0, 20);
-    return { world, mech, unit, brain: new BossBrain(unit) };
+    return { world, mech, unit, brain: new GoliathBrain(unit) };
   }
 
   it('warns before every attack', () => {
@@ -124,7 +126,7 @@ describe('battles', () => {
 
   it('can be won by a pilot that flies like the rivals do', () => {
     const b = new Battle({ mode: 'duel', rival: 'bastion', loadout: DEFAULT_LOADOUT, random: seeded(6) });
-    const pilot = new RivalBrain(b.player, { range: 55, reaction: 0.2, evasion: 0.6, wobble: 1, aggression: 1 });
+    const pilot = new RivalBrain(b.player, { range: 55, reaction: 0.2, evasion: 0.6, wobble: 1, aggression: 1 }, b.world.random);
     for (let i = 0; i < 60 * 180 && !b.finished; i++) {
       if (b.player.alive) pilot.think(b.world, DT);
       b.step(DT);
@@ -180,10 +182,10 @@ describe('save', () => {
 
   it('survives a round trip', () => {
     const save = parseSave(null);
-    save.loadout = { frame: 'colossus', left: 'blade', right: 'laser', podLeft: 'aegis', podRight: 'ion', paint: 'moss' };
+    save.loadout = { frame: 'colossus', left: 'blade', right: 'laser', podLeft: 'aegis', podRight: 'ion', paint: 'moss', accent: 'violet' };
     save.muted = true;
     save.duels.viper = 31.5;
-    save.raid = 80;
+    save.raids = { goliath: 80, seraph: 95.5 };
     save.gauntlet = { score: 9000, wave: 4 };
     expect(parseSave(JSON.stringify(save))).toEqual(save);
   });
@@ -200,5 +202,37 @@ describe('save', () => {
     expect(record(save, b)).toBe(false);
     expect(save.duels.spectre).toBe(50);
     expect(arenaRank(save)).toBe('Rank C');
+  });
+
+  it('keeps the boss time that version 1 stored', () => {
+    expect(parseSave('{"raid":71.5}').raids).toEqual({ goliath: 71.5 });
+    expect(parseSave('{"raid":71.5,"raids":{"goliath":60}}').raids).toEqual({ goliath: 60 });
+  });
+
+  it('keeps one best time for each boss', () => {
+    const save = parseSave(null);
+    for (const [boss, time] of [['goliath', 90], ['seraph', 120]] as const) {
+      const b = new Battle({ mode: 'raid', boss, loadout: DEFAULT_LOADOUT });
+      b.time = time;
+      b.result = 'win';
+      expect(record(save, b)).toBe(true);
+    }
+    expect(save.raids).toEqual({ goliath: 90, seraph: 120 });
+  });
+});
+
+describe('shared links', () => {
+  const mech: Loadout = {
+    frame: 'valkyrie', left: 'blade', right: 'laser', podLeft: 'ion', podRight: 'aegis', paint: 'cobalt', accent: 'amber',
+  };
+  it('carry every part', () => {
+    expect(loadoutHash(mech)).toBe('#m=valkyrie.blade.laser.ion.aegis.cobalt.amber');
+    expect(parseLoadoutHash(loadoutHash(mech))).toEqual(mech);
+  });
+  it('fall back to the default for parts they do not know', () => {
+    expect(parseLoadoutHash('#m=valkyrie.sword.laser')).toEqual({ ...DEFAULT_LOADOUT, frame: 'valkyrie', right: 'laser' });
+  });
+  it.each(['', '#', '#m=', '#m=x.y.z', '#other', '#m=constructor.__proto__'])('ignore %s', (hash) => {
+    expect(parseLoadoutHash(hash)).toBeNull();
   });
 });

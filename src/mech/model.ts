@@ -4,7 +4,7 @@ import {
 } from 'three';
 import type { Unit } from '../combat/unit.ts';
 import type { Surface } from '../render/textures.ts';
-import { PAINTS, type FrameId, type Loadout, type PaintId, type PodId, type WeaponId } from './parts.ts';
+import { accentColor, PAINTS, type FrameId, type Loadout, type PodId, type WeaponId } from './parts.ts';
 import { Assembly, axle, loft, plate, solveLeg, tube } from './shape.ts';
 
 type Skin = 'paint' | 'trim' | 'steel' | 'glow';
@@ -47,14 +47,14 @@ const FLAME = {
     }`,
 };
 
-function paints(id: PaintId, surface: Surface): MechSkins {
-  const p = PAINTS[id];
+function paints(loadout: Loadout, surface: Surface): MechSkins {
+  const p = PAINTS[loadout.paint];
   const armor = (color: number, metalness: number, roughness: number) => new MeshStandardMaterial({
     color, metalness, roughness, map: surface.map, normalMap: surface.normalMap, roughnessMap: surface.roughnessMap,
   });
   return {
     paint: armor(p.main, 0.25, 0.95),
-    trim: armor(p.trim, 0.45, 0.9),
+    trim: armor(accentColor(loadout.paint, loadout.accent), 0.45, 0.9),
     steel: armor(0x6a6f74, 0.9, 0.75),
     glow: new MeshBasicMaterial({ color: new Color(p.glow).multiplyScalar(2.6) }),
   };
@@ -318,7 +318,7 @@ export class MechModel {
     const { frame } = loadout;
     const shape = SHAPES[frame];
     this.shape = shape;
-    const skins = (this.skins = paints(loadout.paint, surface));
+    const skins = (this.skins = paints(loadout, surface));
     this.root.add(this.hips, this.torso);
     this.hips.add(pelvis(shape).build(skins));
     for (const side of [1, -1]) {

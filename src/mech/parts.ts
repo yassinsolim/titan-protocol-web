@@ -4,6 +4,7 @@ export type RightArmId = 'rifle' | 'bazooka' | 'laser';
 export type WeaponId = LeftArmId | RightArmId;
 export type PodId = 'missiles' | 'ion' | 'aegis';
 export type PaintId = 'bone' | 'signal' | 'cobalt' | 'moss' | 'oxide';
+export type AccentId = 'stock' | 'crimson' | 'amber' | 'teal' | 'violet' | 'chalk' | 'carbon';
 
 interface Part {
   name: string;
@@ -27,6 +28,10 @@ export interface FrameSpec {
   stability: number;
   dashSpeed: number;
   dashCost: number;
+  /** Seconds after a quick boost in which shots pass through. */
+  evade: number;
+  /** Share of the energy capacity that comes back per second. */
+  recharge: number;
   radius: number;
   height: number;
   /** Arm muzzle, relative to the feet: sideways, up, forward. */
@@ -65,19 +70,19 @@ export const REFERENCE_LOAD = 18;
 
 export const FRAMES: Record<FrameId, FrameSpec> = {
   valkyrie: {
-    name: 'Valkyrie Light', note: 'Reverse-joint legs, fastest dash, thin armor',
+    name: 'Valkyrie Light', note: 'Thin armor, cheap dashes that slip past shots longest',
     weight: 28, armor: 7200, energy: 1120, boost: 62, stability: 820,
-    dashSpeed: 150, dashCost: 170, radius: 2.7, height: 9.6, muzzle: { x: 3.0, y: 6.3, z: 4.4 },
+    dashSpeed: 150, dashCost: 130, evade: 0.34, recharge: 0.56, radius: 2.7, height: 9.6, muzzle: { x: 3.0, y: 6.3, z: 4.4 },
   },
   vanguard: {
     name: 'Vanguard Medium', note: 'Biped with no weak side',
     weight: 42, armor: 9400, energy: 1260, boost: 53, stability: 1180,
-    dashSpeed: 130, dashCost: 190, radius: 3.1, height: 10.6, muzzle: { x: 3.5, y: 6.9, z: 4.6 },
+    dashSpeed: 130, dashCost: 190, evade: 0.24, recharge: 0.42, radius: 3.1, height: 10.6, muzzle: { x: 3.5, y: 6.9, z: 4.6 },
   },
   colossus: {
     name: 'Colossus Heavy', note: 'Most armor, slow to stagger, twin main thrusters',
     weight: 66, armor: 12800, energy: 1400, boost: 43, stability: 1780,
-    dashSpeed: 112, dashCost: 240, radius: 3.9, height: 11.6, muzzle: { x: 4.5, y: 7.2, z: 5.0 },
+    dashSpeed: 112, dashCost: 240, evade: 0.24, recharge: 0.42, radius: 3.9, height: 11.6, muzzle: { x: 4.5, y: 7.2, z: 5.0 },
   },
 };
 
@@ -145,6 +150,22 @@ export const PAINTS: Record<PaintId, { name: string; main: number; trim: number;
 };
 export const PAINT_IDS = Object.keys(PAINTS) as PaintId[];
 
+/** Second colour of the livery; null keeps the one that comes with the paint. */
+export const ACCENTS: Record<AccentId, { name: string; color: number | null }> = {
+  stock: { name: 'Stock', color: null },
+  crimson: { name: 'Crimson', color: 0xb3202c },
+  amber: { name: 'Amber', color: 0xe0a21c },
+  teal: { name: 'Teal', color: 0x12807a },
+  violet: { name: 'Violet', color: 0x5f3aa0 },
+  chalk: { name: 'Chalk', color: 0xe8e6df },
+  carbon: { name: 'Carbon', color: 0x121416 },
+};
+export const ACCENT_IDS = Object.keys(ACCENTS) as AccentId[];
+
+export function accentColor(paint: PaintId, accent: AccentId): number {
+  return ACCENTS[accent].color ?? PAINTS[paint].trim;
+}
+
 export interface Loadout {
   frame: FrameId;
   left: LeftArmId;
@@ -152,8 +173,9 @@ export interface Loadout {
   podLeft: PodId;
   podRight: PodId;
   paint: PaintId;
+  accent: AccentId;
 }
 
 export const DEFAULT_LOADOUT: Loadout = {
-  frame: 'vanguard', left: 'gatling', right: 'bazooka', podLeft: 'missiles', podRight: 'missiles', paint: 'bone',
+  frame: 'vanguard', left: 'gatling', right: 'bazooka', podLeft: 'missiles', podRight: 'missiles', paint: 'bone', accent: 'stock',
 };

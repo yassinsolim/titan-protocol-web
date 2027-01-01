@@ -1,11 +1,14 @@
 import { Vector3 } from 'three';
 import { MAX_KITS, Unit } from '../combat/unit.ts';
 import { World } from '../combat/world.ts';
-import { FRAME_IDS, LEFT_ARMS, PAINT_IDS, POD_IDS, RIGHT_ARMS, type Loadout } from '../mech/parts.ts';
-import { BossBrain, goliath } from './boss.ts';
+import { ACCENT_IDS, FRAME_IDS, LEFT_ARMS, PAINT_IDS, POD_IDS, RIGHT_ARMS, type Loadout } from '../mech/parts.ts';
+import { BossBrain } from './boss.ts';
+import { goliath, GoliathBrain } from './goliath.ts';
 import { RivalBrain, type Pilot } from './rival.ts';
+import { seraph, SeraphBrain } from './seraph.ts';
 
 export type ModeId = 'duel' | 'raid' | 'gauntlet';
+export type BossId = 'goliath' | 'seraph';
 export type RivalId = 'viper' | 'bastion' | 'spectre';
 
 export interface Rival {
@@ -22,24 +25,29 @@ export interface Rival {
 export const RIVALS: Record<RivalId, Rival> = {
   viper: {
     name: 'VIPER-01', title: 'Speedster', note: 'Closes in and cuts. Keep your distance and save a dash.',
-    loadout: { frame: 'valkyrie', left: 'blade', right: 'rifle', podLeft: 'missiles', podRight: 'missiles', paint: 'signal' },
-    pilot: { range: 36, reaction: 0.24, evasion: 0.5, wobble: 1.8, aggression: 0.8 }, armor: 1.75, power: 0.5,
+    loadout: { frame: 'valkyrie', left: 'blade', right: 'rifle', podLeft: 'missiles', podRight: 'missiles', paint: 'signal', accent: 'stock' },
+    pilot: { range: 36, reaction: 0.21, evasion: 0.5, wobble: 1.3, aggression: 0.8 }, armor: 1.75, power: 0.5,
   },
   bastion: {
     name: 'BASTION-04', title: 'Heavy cannon', note: 'Slow and thick. Break its stance before the shield comes back.',
-    loadout: { frame: 'colossus', left: 'gatling', right: 'bazooka', podLeft: 'missiles', podRight: 'aegis', paint: 'moss' },
-    pilot: { range: 62, reaction: 0.36, evasion: 0.2, wobble: 2.2, aggression: 0.85 }, armor: 1.3, power: 0.6,
+    loadout: { frame: 'colossus', left: 'gatling', right: 'bazooka', podLeft: 'missiles', podRight: 'aegis', paint: 'moss', accent: 'amber' },
+    pilot: { range: 62, reaction: 0.245, evasion: 0.2, wobble: 1.6, aggression: 0.85 }, armor: 1.3, power: 0.6,
   },
   spectre: {
     name: 'SPECTRE-07', title: 'Ace railgunner', note: 'Dodges what it sees coming. Hit it with things it cannot.',
-    loadout: { frame: 'vanguard', left: 'railgun', right: 'laser', podLeft: 'ion', podRight: 'missiles', paint: 'cobalt' },
-    pilot: { range: 84, reaction: 0.18, evasion: 0.65, wobble: 1.3, aggression: 0.95 }, armor: 1.6, power: 0.6,
+    loadout: { frame: 'vanguard', left: 'railgun', right: 'laser', podLeft: 'ion', podRight: 'missiles', paint: 'cobalt', accent: 'stock' },
+    pilot: { range: 84, reaction: 0.185, evasion: 0.65, wobble: 0.9, aggression: 0.95 }, armor: 1.6, power: 0.6,
   },
 };
+export const BOSSES: Record<BossId, { name: string; note: string }> = {
+  goliath: { name: 'GOLIATH-09', note: 'Four legs, a sweeping laser and a second phase.' },
+  seraph: { name: 'SERAPH-X', note: 'Flies, dives with two wing-blades and sends out four laser funnels.' },
+};
+export const BOSS_IDS = Object.keys(BOSSES) as BossId[];
 export const RIVAL_IDS = Object.keys(RIVALS) as RivalId[];
 
 export interface Wave {
-  boss: boolean;
+  boss: BossId | null;
   count: number;
   /** Armor of each enemy against a full-strength mech. */
   armor: number;
@@ -50,7 +58,7 @@ export interface Wave {
 export const BOSS_EVERY = 5;
 
 export function waveAt(n: number): Wave {
-  const boss = n % BOSS_EVERY === 0;
+  const boss = n % BOSS_EVERY ? null : BOSS_IDS[(n / BOSS_EVERY - 1) % BOSS_IDS.length]!;
   return {
     boss,
     count: boss ? 1 : Math.min(5, 1 + Math.ceil(n / 2)),
@@ -76,6 +84,8 @@ const PICKUP_RANGE = 7;
 export class Battle {
   readonly mode: ModeId;
   readonly rival: RivalId;
+  /** Boss of the raid. */
+  readonly bossId: BossId;
   readonly world: World;
   readonly player: Unit;
   readonly brains = new Map<Unit, Brain>();
@@ -93,16 +103,17 @@ export class Battle {
   private waveSize = 0;
   private kitDropped = false;
 
-  constructor(o: { mode: ModeId; rival?: RivalId; loadout: Loadout; random?: () => number }) {
+  constructor(o: { mode: ModeId; rival?: RivalId; boss?: BossId; loadout: Loadout; random?: () => number }) {
     this.mode = o.mode;
     this.rival = o.rival ?? 'viper';
+    this.bossId = o.boss ?? 'goliath';
     this.world = new World(o.random);
     this.player = this.world.add(Unit.mech('YOU', 0, o.loadout), 0, -62);
     if (o.mode === 'duel') {
       const r = RIVALS[this.rival];
       this.enlist(Unit.mech(r.name, 1, r.loadout, r.armor, r.power), r.pilot, 0, 62);
     } else if (o.mode === 'raid') {
-      this.enlistBoss(1);
+      this.enlistBoss(this.bossId, 1);
     } else {
       this.startWave();
     }
@@ -132,7 +143,7 @@ export class Battle {
       const e = world.events[i]!;
       if (e.type === 'hit' && e.source === player) this.dealt += e.damage;
       else if (e.type === 'break' && e.source === player) this.breaks++;
-      else if (e.type === 'death' && e.unit !== player) this.scoreKill(e.unit);
+      else if (e.type === 'death' && e.unit !== player && e.unit.kind !== 'drone') this.scoreKill(e.unit);
     }
     this.collect();
     if (this.result) {
@@ -141,7 +152,12 @@ export class Battle {
     }
     if (!player.alive) this.result = 'loss';
     else if (this.mode === 'gauntlet') this.runGauntlet(dt);
-    else if (world.enemiesOf(player).length === 0) this.result = 'win';
+    else if (this.standing === 0) this.result = 'win';
+  }
+
+  /** Enemies that have to go down; funnels do not count. */
+  private get standing(): number {
+    return this.world.enemiesOf(this.player).filter((u) => u.kind !== 'drone').length;
   }
 
   /** Locks the next enemy, going around by bearing. */
@@ -157,13 +173,16 @@ export class Battle {
   private enlist(unit: Unit, pilot: Pilot, x: number, z: number): void {
     this.world.add(unit, x, z);
     unit.target = this.player;
-    this.brains.set(unit, new RivalBrain(unit, pilot));
+    this.brains.set(unit, new RivalBrain(unit, pilot, this.world.random));
   }
 
-  private enlistBoss(armor: number): void {
-    const unit = this.world.add(goliath(armor), 0, 30);
+  private enlistBoss(id: BossId, armor: number): void {
+    const { world } = this;
+    const unit = world.add(id === 'goliath' ? goliath(armor) : seraph(armor), 0, 30);
     unit.target = this.player;
-    this.brains.set(unit, new BossBrain(unit));
+    const brain = id === 'goliath' ? new GoliathBrain(unit) : new SeraphBrain(unit);
+    if (brain instanceof SeraphBrain) brain.deploy(world);
+    this.brains.set(unit, brain);
   }
 
   private startWave(): void {
@@ -174,7 +193,7 @@ export class Battle {
     this.waveSize = w.count;
     this.clearWrecks();
     if (w.boss) {
-      this.enlistBoss(w.armor);
+      this.enlistBoss(w.boss, w.armor);
       return;
     }
     const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
@@ -184,12 +203,12 @@ export class Battle {
       const bearing = facing + (i - (w.count - 1) / 2) * 0.45;
       const loadout: Loadout = {
         frame: pick(FRAME_IDS), left: pick(LEFT_ARMS), right: pick(RIGHT_ARMS),
-        podLeft: pick(POD_IDS), podRight: 'missiles', paint: pick(PAINT_IDS.slice(1)),
+        podLeft: pick(POD_IDS), podRight: 'missiles', paint: pick(PAINT_IDS.slice(1)), accent: pick(ACCENT_IDS),
       };
       const unit = Unit.mech(`DRIFTER ${this.wave}-${i + 1}`, 1, loadout, w.armor, w.power);
       unit.kits = 0;
       this.enlist(unit, {
-        range: 35 + random() * 50, reaction: 0.35, evasion: w.evasion, wobble: 2.6, aggression: 0.6,
+        range: 35 + random() * 50, reaction: 0.25, evasion: w.evasion, wobble: 2.2, aggression: 0.6,
       }, Math.sin(bearing) * 98, Math.cos(bearing) * 98);
     }
   }
@@ -205,12 +224,20 @@ export class Battle {
   }
 
   private scoreKill(unit: Unit): void {
+    if (unit.kind === 'boss') {
+      // Its funnels fall with it.
+      for (const u of this.world.units) {
+        if (u.kind !== 'drone' || !u.alive) continue;
+        u.alive = false;
+        this.world.events.push({ type: 'death', unit: u, source: this.player });
+      }
+    }
     this.kills++;
     this.score += killScore(Math.max(1, this.wave), unit.kind === 'boss');
   }
 
   private runGauntlet(dt: number): void {
-    const left = this.world.enemiesOf(this.player).length;
+    const left = this.standing;
     const half = this.waveSize === 1 ? 0 : Math.floor(this.waveSize / 2);
     if (!this.kitDropped && left <= half) {
       this.kitDropped = true;
