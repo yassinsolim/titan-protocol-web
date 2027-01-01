@@ -1,0 +1,28 @@
+{
+  "name": "titan-protocol-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Third-person mech combat in the browser: modular garage, quick-boost movement, stagger breaks, three rivals, a boss and an endless gauntlet.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:e2e": "node scripts/verify.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/saira": "^6.0.2",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "playwright": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
