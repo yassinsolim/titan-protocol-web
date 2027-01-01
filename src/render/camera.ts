@@ -1,7 +1,6 @@
 import { PerspectiveCamera, Vector3 } from 'three';
 import { angleBetween } from '../combat/geometry.ts';
 import type { Unit } from '../combat/unit.ts';
-import { ARENA_RADIUS } from '../combat/world.ts';
 
 const MAX_PITCH = 1.1;
 /** Seconds the camera leaves the view alone after the pilot moved it. */
@@ -14,15 +13,8 @@ const eye = new Vector3();
 const pivot = new Vector3();
 const forward = new Vector3();
 
-/** Shortest way the arena wall may push the camera to its pivot. */
-const CLOSEST = 5;
-/** How far the view rises and moves over the shoulder when it has no room behind, in mech heights. */
-const RISE = 0.62;
-const ASIDE = 0.34;
-const SHOULDER = 2.6;
-/** Above the arena wall the view may back out over its ledge, as far as the stands. */
-const WALL_TOP = 15;
-const LEDGE = 4;
+/** Room between the mech's side and the middle of the picture, in metres. */
+const SHOULDER = 0.5;
 
 /** Third-person camera: free look, pulled gently toward the locked target. */
 export class CameraRig {
@@ -37,9 +29,6 @@ export class CameraRig {
   /** Last target, which the view stays on while its wreck burns. */
   private watched: Unit | null = null;
   private kick = 0;
-  private distance = 19;
-  /** 0 with room behind the mech, 1 with its back to a wall. */
-  private cramped = 0;
   private readonly smooth = new Vector3();
 
   reset(player: Unit): void {
@@ -48,7 +37,6 @@ export class CameraRig {
     this.trauma = this.kick = 0;
     this.watched = null;
     this.smooth.copy(player.pos);
-    this.cramped = 0;
   }
 
   look(dx: number, dy: number): void {
@@ -106,21 +94,11 @@ export class CameraRig {
     const rz = Math.sin(this.yaw);
     // Higher when looking down, or the mech would cover what it fights.
     const above = h * (0.98 + 0.55 * Math.max(0, -this.pitch));
-    const place = (share: number) => {
-      const aside = SHOULDER + h * ASIDE * share;
-      pivot.set(this.smooth.x + rx * aside, this.smooth.y + above + h * RISE * share, this.smooth.z + rz * aside);
-    };
+    const aside = player.body.radius + SHOULDER;
+    pivot.set(this.smooth.x + rx * aside, this.smooth.y + above, this.smooth.z + rz * aside);
     forward.set(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
-    const want = h * 1.75 + this.kick * 2.5;
-    place(0);
-    const squeeze = Math.min(1, Math.max(0, 1.25 * (1 - this.room(want) / want)));
-    // Rises quickly when the mech backs into the wall, and sinks slowly enough not to bob along it.
-    this.cramped += (squeeze - this.cramped) * (1 - Math.exp(-(squeeze > this.cramped ? 9 : 3) * dt));
-    place(this.cramped);
-    const room = this.room(want);
-    // Comes in at once when something is in the way, and drifts back out.
-    this.distance = Math.min(room, this.distance + (room - this.distance) * (1 - Math.exp(-4 * dt)));
-    camera.position.copy(pivot).addScaledVector(forward, -this.distance);
+    // Keeps its distance at walls and pillars: the arena cuts away what stands in front of the mech.
+    camera.position.copy(pivot).addScaledVector(forward, -h * 1.75 - this.kick * 2.5);
     camera.position.y = Math.max(0.9, camera.position.y);
 
     this.trauma = Math.max(0, this.trauma - 1.7 * dt);
@@ -131,13 +109,5 @@ export class CameraRig {
     camera.rotation.set(this.pitch, this.yaw + Math.PI, Math.sin(time * 64 + 4) * s * 0.03, 'YXZ');
     camera.fov = 62 + this.kick * 13;
     camera.updateProjectionMatrix();
-  }
-
-  /** Way to the arena wall behind the pivot, up to `want`. Pillars do not count: the arena dissolves those in the way. */
-  private room(want: number): number {
-    eye.copy(pivot).addScaledVector(forward, -want);
-    const out = Math.hypot(eye.x, eye.z);
-    const limit = ARENA_RADIUS + (eye.y < WALL_TOP ? -1 : LEDGE);
-    return out > limit ? Math.max(CLOSEST, want - (out - limit) * 1.1) : want;
   }
 }

@@ -6,43 +6,44 @@ import { ARENA_RADIUS, World } from '../combat/world.ts';
 import { DEFAULT_LOADOUT, FRAME_IDS, FRAMES, type FrameId } from '../mech/parts.ts';
 import { CameraRig } from '../render/camera.ts';
 
+const PITCHES = [-0.4, -0.08, 0.1, 0.35];
+
 /** Settled view of a mech at a place, looking along `yaw`. */
-function view(frame: FrameId, x: number, z: number, yaw: number) {
+function view(frame: FrameId, x: number, z: number, yaw: number, pitch: number) {
   const world = new World(seeded(1));
   const mech = world.add(Unit.mech('A', 0, { ...DEFAULT_LOADOUT, frame }), x, z);
-  mech.yaw = yaw;
   const rig = new CameraRig();
   rig.camera.aspect = 16 / 9;
   rig.steady = true;
   rig.reset(mech);
-  for (let i = 0; i < 240; i++) rig.update(mech, i / 60, 1 / 60);
+  rig.yaw = yaw;
+  rig.pitch = pitch;
+  for (let i = 0; i < 60; i++) rig.update(mech, i / 60, 1 / 60);
   rig.camera.updateMatrixWorld();
   const { height, radius } = FRAMES[frame];
-  let covers = false;
-  // Does any part of the body cover the crosshair, or come closer than the near plane?
-  const at = new Vector3();
   const right = new Vector3(1, 0, 0).applyQuaternion(rig.camera.quaternion);
-  let left = Infinity;
-  let most = -Infinity;
-  for (const side of [-1, 1]) {
-    at.copy(mech.pos).setY(height * 0.5).addScaledVector(right, side * radius).project(rig.camera);
-    left = Math.min(left, at.x);
-    most = Math.max(most, at.x);
-  }
-  const top = at.copy(mech.pos).setY(height).project(rig.camera).y;
-  covers = left < 0 && most > 0 && top > 0;
-  return { rig, world, mech, covers, distance: rig.camera.position.distanceTo(at.copy(mech.pos).setY(height * 0.6)) };
+  const edge = (side: number) => mech.pos.clone().setY(height * 0.5).addScaledVector(right, side * radius).project(rig.camera).x;
+  const top = mech.pos.clone().setY(height).project(rig.camera).y;
+  const chest = mech.pos.clone().setY(height * 0.7).project(rig.camera);
+  return {
+    covers: edge(-1) < 0 && edge(1) > 0 && top > 0,
+    seen: chest.z < 1 && Math.abs(chest.x) < 0.9 && Math.abs(chest.y) < 0.9,
+    distance: rig.camera.position.distanceTo(mech.pos.clone().setY(height * 0.6)),
+  };
 }
 
 describe('camera', () => {
   const r = ARENA_RADIUS - 4;
-  it.each(FRAME_IDS)('keeps the crosshair free with a %s backed against the wall', (frame) => {
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const { covers, distance, rig } = view(frame, Math.sin(a) * r, Math.cos(a) * r, a + Math.PI);
-      expect(covers).toBe(false);
-      expect(distance).toBeGreaterThan(FRAMES[frame].radius + 1.5);
-      expect(Math.hypot(rig.camera.position.x, rig.camera.position.z)).toBeLessThan(ARENA_RADIUS + 5);
+  it.each(FRAME_IDS)('shows a %s backed against the wall and keeps the crosshair free', (frame) => {
+    for (const pitch of PITCHES) {
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        for (const turn of [-0.8, 0, 0.8]) {
+          const { covers, seen, distance } = view(frame, Math.sin(a) * r, Math.cos(a) * r, a + Math.PI + turn, pitch);
+          expect({ pitch, turn, covers, seen }).toEqual({ pitch, turn, covers: false, seen: true });
+          expect(distance).toBeGreaterThan(FRAMES[frame].height);
+        }
+      }
     }
   });
 
@@ -74,10 +75,5 @@ describe('camera', () => {
     }
     // Hard looks up at the wall take it out for a moment.
     expect(unseen / (60 * 240)).toBeLessThan(0.02);
-  });
-
-  it('sits at its usual distance in the open', () => {
-    const { distance } = view('vanguard', 0, 0, 0.3);
-    expect(distance).toBeGreaterThan(15);
   });
 });

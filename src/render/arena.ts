@@ -43,6 +43,9 @@ const SEE_THROUGH = `
   if (along < .95 && smoothstep(subject.w, subject.w * 1.35, aside) <= grain) discard;
 `;
 
+/** Cuts away the stands between a camera outside the arena and the mech. */
+const CUTAWAY = 'if (1. / gl_FragCoord.w < cut) discard;';
+
 const hidden = new Matrix4().makeScale(0, 0, 0);
 
 /** The colosseum: floor, stands, cover and light. */
@@ -56,6 +59,8 @@ export class Arena {
   private readonly at = new Vector3();
   /** Centre of the player's mech as the camera sees it, and the radius to keep clear around it. */
   private readonly subject = { value: new Vector4() };
+  /** Depth up to which the stands are left out of the picture. */
+  private readonly cut = { value: 0 };
 
   constructor(renderer: WebGLRenderer, metal: Surface, ground: Surface, pillars: readonly Pillar[]) {
     const { scene, sun } = this;
@@ -102,12 +107,17 @@ export class Arena {
     camera.updateMatrixWorld();
     const { x, y, z } = unit.centre(this.at).applyMatrix4(camera.matrixWorldInverse);
     this.subject.value.set(x, y, z, unit.body.height * 0.55);
+    const outside = Math.hypot(camera.position.x, camera.position.z) > ARENA_RADIUS - 1;
+    this.cut.value = outside ? -z : 0;
   }
 
   private buildFloor(ground: Surface): void {
-    const disc = new CircleGeometry(ARENA_RADIUS + 6, 96).rotateX(-Math.PI / 2);
+    // Reaches under the stands, where the view is when they are cut away.
+    const size = ARENA_RADIUS * 2.2;
+    const tiles = (11 * size) / (ARENA_RADIUS + 6);
+    const disc = new CircleGeometry(size, 96).rotateX(-Math.PI / 2);
     const uv = disc.getAttribute('uv');
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 11, uv.getY(i) * 11);
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * tiles, uv.getY(i) * tiles);
     const floor = new Mesh(disc, new MeshStandardMaterial({
       color: 0x86827c, metalness: 0.05, roughness: 0.92, ...ground,
     }));
@@ -128,6 +138,13 @@ export class Arena {
       lamp: new MeshBasicMaterial({ color: new Color(1, 0.62, 0.28).multiplyScalar(5) }),
       strip: new MeshBasicMaterial({ color: new Color(1, 0.42, 0.12).multiplyScalar(2.2) }),
     };
+    for (const skin of Object.values(skins)) {
+      skin.onBeforeCompile = (shader) => {
+        shader.uniforms.cut = this.cut;
+        shader.fragmentShader = `uniform float cut;\n${shader.fragmentShader}`
+          .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${CUTAWAY}`);
+      };
+    }
     const ring = new Group();
     const count = 40;
     const width = (2 * Math.PI * (ARENA_RADIUS + 4)) / count + 0.6;
